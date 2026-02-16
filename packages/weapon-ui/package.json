@@ -1,0 +1,9 @@
+{
+  "name": "weapon-ui",
+  "private": true,
+  "scripts": {
+    "build": "spago build && npm run bundle",
+    "bundle": "esbuild output/WeaponUI.Main/index.js --bundle --outfile=dist/weapon-ui.js --format=esm --platform=browser --external:node:http --external:node:https",
+    "dev": "spago build --watch"
+  }
+}

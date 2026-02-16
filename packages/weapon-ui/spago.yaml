@@ -1,0 +1,44 @@
+package:
+  name: weapon-ui
+  dependencies:
+    - prelude
+    - effect
+    - aff
+    - halogen
+    - halogen-vdom
+    - halogen-subscriptions
+    - affjax
+    - affjax-web
+    - argonaut
+    - argonaut-codecs
+    - either
+    - maybe
+    - arrays
+    - ordered-collections
+    - tuples
+    - refs
+    - web-dom
+    - web-html
+    - web-events
+    - web-uievents
+    - foreign
+    - foreign-object
+    - newtype
+    - strings
+    - foldable-traversable
+    - weapon
+    - radix-halogen
+    - transformers
+    - media-types
+    - console
+    - unsafe-coerce
+
+workspace:
+  packageSet:
+    registry: 73.1.0
+  extraPackages:
+    weapon:
+      path: ../../sdks/purescript
+    radix-halogen:
+      git: https://github.com/straylight-software/purescript-radix.git
+      ref: main
