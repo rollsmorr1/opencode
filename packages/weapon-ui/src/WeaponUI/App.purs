@@ -173,7 +173,8 @@ component = H.mkComponent
 
 render :: forall m. MonadAff m => State -> H.ComponentHTML Action Slots m
 render state =
-  HH.div [ HP.classes (map H.ClassName $ ["layout"] <> (if state.sidebarVisible then [] else ["sidebar-collapsed"]) <> (if state.fileTreeOpen then ["filetree-open"] else [])) ]
+  let showTree = state.fileTreeOpen && state.active /= Nothing
+  in HH.div [ HP.classes (map H.ClassName $ ["layout"] <> (if state.sidebarVisible then [] else ["sidebar-collapsed"]) <> (if showTree then ["filetree-open"] else [])) ]
     [ HH.div [ HP.class_ (H.ClassName "titlebar") ]
         [ HH.div [ HP.class_ (H.ClassName "titlebar-left") ]
             [ HH.button [ HP.class_ (H.ClassName "titlebar-btn"), HE.onClick \_ -> TogglePalette ]
@@ -182,8 +183,10 @@ render state =
                 [ Icon.icon "panel-left" ]
             , HH.button [ HP.class_ (H.ClassName "titlebar-btn"), HE.onClick \_ -> HandlePalette (Palette.Execute "settings") ]
                 [ Icon.icon "settings" ]
-            , HH.button [ HP.classes (map H.ClassName $ ["titlebar-btn"] <> if state.fileTreeOpen then ["active"] else []), HE.onClick \_ -> ToggleFileTree ]
-                [ Icon.icon "panel-right" ]
+            , if state.active /= Nothing
+                then HH.button [ HP.classes (map H.ClassName $ ["titlebar-btn"] <> if state.fileTreeOpen then ["active"] else []), HE.onClick \_ -> ToggleFileTree ]
+                    [ Icon.icon "panel-right" ]
+                else HH.text ""
             ]
         , HH.div [ HP.class_ (H.ClassName "titlebar-center") ] []
         , HH.div [ HP.class_ (H.ClassName "titlebar-right") ] []
@@ -195,10 +198,6 @@ render state =
             [ HH.div [ HP.class_ (H.ClassName "welcome-inner") ]
                 [ HH.div [ HP.class_ (H.ClassName "welcome-title") ] [ HH.text "OmegaCode" ]
                 , HH.div [ HP.class_ (H.ClassName "welcome-subtitle") ] [ HH.text "AI Coding Agent" ]
-                , HH.div [ HP.class_ (H.ClassName "welcome-project") ]
-                    [ HH.div [ HP.class_ (H.ClassName "welcome-project-path") ] [ HH.text state.directory ]
-                    , HH.div [ HP.class_ (H.ClassName "welcome-project-version") ] [ HH.text ("v" <> state.version) ]
-                    ]
                 , HH.slot _prompt unit Prompt.component promptInput HandlePrompt
                 ]
             ]
@@ -226,7 +225,7 @@ render state =
           , HH.button [ HP.class_ (H.ClassName "error-toast-dismiss"), HE.onClick \_ -> DismissError ] [ HH.text "x" ]
           ]
     , HH.slot _settings unit Settings.component { open: state.settingsOpen, config: state.config } HandleSettings
-    , HH.slot _fileTree unit FileTree.component { open: state.fileTreeOpen, config: state.config } HandleFileTree
+    , HH.slot _fileTree unit FileTree.component { open: showTree, config: state.config } HandleFileTree
     , HH.slot _palette unit Palette.component { open: state.paletteOpen } HandlePalette
     , HH.slot _modelSelector unit ModelSelector.component
         { open: state.modelSelectorOpen
