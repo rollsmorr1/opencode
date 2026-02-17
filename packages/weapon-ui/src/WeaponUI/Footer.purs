@@ -13,8 +13,9 @@ type Input =
   , version :: String
   , status :: String
   , cost :: Number
-  , tokens :: Int
+  , turnCost :: Number
   , mode :: String
+  , permissions :: Int
   }
 
 data Action = Receive Input
@@ -40,13 +41,23 @@ render state =
             , HH.text state.connection
             ]
         , if state.version /= ""
-            then HH.text ("v" <> state.version)
+            then HH.span [ HP.class_ (H.ClassName "footer-version") ] [ HH.text ("v" <> state.version) ]
             else HH.text ""
         ]
     , HH.div [ HP.class_ (H.ClassName "footer-center") ]
-        [ HH.text state.status ]
+        [ HH.span [ HP.classes [ H.ClassName "status-label", H.ClassName statusClass ] ]
+            [ HH.text statusLabel ]
+        , if state.turnCost > 0.0
+            then HH.span [ HP.class_ (H.ClassName "turn-cost") ]
+              [ HH.text ("$" <> toStringWith (fixed 4) state.turnCost) ]
+            else HH.text ""
+        ]
     , HH.div [ HP.class_ (H.ClassName "footer-right") ]
-        [ HH.span [ HP.classes [ H.ClassName "mode-badge", H.ClassName modeClass ] ]
+        [ if state.permissions > 0
+            then HH.span [ HP.class_ (H.ClassName "permission-badge") ]
+              [ HH.text (show state.permissions <> " pending") ]
+            else HH.text ""
+        , HH.span [ HP.classes [ H.ClassName "mode-badge", H.ClassName modeClass ] ]
             [ HH.text state.mode ]
         , HH.span [ HP.class_ (H.ClassName "cost") ]
             [ HH.text ("$" <> toStringWith (fixed 4) state.cost) ]
@@ -54,6 +65,14 @@ render state =
     ]
   where
   modeClass = if state.mode == "LOCKED" then "locked" else "armed"
+  statusClass = case state.status of
+    "idle" -> "idle"
+    _ -> "busy"
+  statusLabel = case state.status of
+    "idle" -> "idle"
+    "busy" -> "working"
+    "retry" -> "retrying"
+    s -> s
 
 handleAction :: forall o m. Action -> H.HalogenM State Action () o m Unit
 handleAction = case _ of

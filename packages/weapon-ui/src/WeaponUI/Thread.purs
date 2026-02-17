@@ -9,9 +9,11 @@ import Halogen.HTML.Properties as HP
 import Weapon.Types (Message, Part, SessionId)
 import WeaponUI.Message as Message
 
+type PartEntry = { id :: String, part :: Part }
+
 type MessageWithParts =
   { info :: Message
-  , parts :: Array Part
+  , parts :: Array PartEntry
   }
 
 type Input =
@@ -42,9 +44,7 @@ render state = case state.active of
       ]
   Just _ ->
     HH.div [ HP.class_ (H.ClassName "messages") ]
-      (map renderMsg state.messages)
-  where
-  renderMsg msg = Message.render msg
+      (map Message.render state.messages)
 
 handleAction :: forall o m. Action -> H.HalogenM State Action () o m Unit
 handleAction = case _ of
