@@ -5,12 +5,60 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>weapon</title>
   <link rel="stylesheet" href="style.css" />
+  <link rel="manifest" href="manifest.json" />
 </head>
 <body>
   <div id="app"></div>
   <script type="module">
     import { main } from "./dist/weapon-ui.js";
     main();
+    document.addEventListener("contextmenu", (e) => {
+      if (e.target.closest(".session-item")) e.preventDefault();
+    });
+
+    // Resizable panels — updates grid-template-columns on .layout
+    setTimeout(() => {
+      const layout = document.querySelector(".layout");
+      if (!layout) return;
+      const sidebar = document.querySelector(".sidebar");
+      const infoPanel = document.querySelector(".info-panel");
+
+      function addHandle(panel, cls) {
+        const h = document.createElement("div");
+        h.className = "resize-handle " + cls;
+        panel.appendChild(h);
+        return h;
+      }
+
+      function drag(e, startX, startW, cssVar, dir) {
+        e.preventDefault();
+        document.body.style.cursor = "col-resize";
+        document.body.style.userSelect = "none";
+        const onMove = (ev) => {
+          const w = Math.max(140, Math.min(400, startW + dir * (ev.clientX - startX)));
+          layout.style.setProperty(cssVar, w + "px");
+        };
+        const onUp = () => {
+          document.removeEventListener("mousemove", onMove);
+          document.removeEventListener("mouseup", onUp);
+          document.body.style.cursor = "";
+          document.body.style.userSelect = "";
+        };
+        document.addEventListener("mousemove", onMove);
+        document.addEventListener("mouseup", onUp);
+      }
+
+      if (sidebar) {
+        addHandle(sidebar, "resize-handle-right").addEventListener("mousedown", (e) => {
+          drag(e, e.clientX, sidebar.offsetWidth, "--sidebar-w", 1);
+        });
+      }
+      if (infoPanel) {
+        addHandle(infoPanel, "resize-handle-left").addEventListener("mousedown", (e) => {
+          drag(e, e.clientX, infoPanel.offsetWidth, "--info-w", -1);
+        });
+      }
+    }, 500);
   </script>
 </body>
 </html>
