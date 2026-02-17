@@ -38,7 +38,7 @@ render state =
   HH.div [ HP.class_ (H.ClassName "dialog-overlay") ]
     [ HH.div [ HP.class_ (H.ClassName "dialog-content") ]
         [ HH.div [ HP.class_ (H.ClassName "dialog-title") ]
-            [ HH.text "permission required" ]
+            [ HH.text "Permission Required" ]
         , HH.div [ HP.class_ (H.ClassName "dialog-body") ]
             (map renderPerm state.permissions)
         , case Array.head state.permissions of
@@ -49,17 +49,17 @@ render state =
                     [ HP.classes [ H.ClassName "btn", H.ClassName "btn-accent" ]
                     , HE.onClick \_ -> ClickAllow perm.id
                     ]
-                    [ HH.text "allow once" ]
+                    [ HH.text "Allow Once" ]
                 , HH.button
                     [ HP.classes [ H.ClassName "btn", H.ClassName "btn-accent" ]
                     , HE.onClick \_ -> ClickAlways perm.id
                     ]
-                    [ HH.text "allow always" ]
+                    [ HH.text "Allow Always" ]
                 , HH.button
                     [ HP.classes [ H.ClassName "btn", H.ClassName "btn-error" ]
                     , HE.onClick \_ -> ClickDeny perm.id
                     ]
-                    [ HH.text "deny" ]
+                    [ HH.text "Deny" ]
                 ]
         ]
     ]

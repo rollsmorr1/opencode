@@ -10,7 +10,9 @@ data Command
   | NewSession
   | ToggleSidebar
   | ToggleThinking
-  | Abort
+  | CloseModals
+  | FocusPrompt
+  | ToggleFileTree
 
 fromKeyEvent :: KE.KeyboardEvent -> Maybe Command
 fromKeyEvent ev =
@@ -20,5 +22,7 @@ fromKeyEvent ev =
      else if ctrl && key == "n" then Just NewSession
      else if ctrl && key == "b" then Just ToggleSidebar
      else if ctrl && key == "t" then Just ToggleThinking
-     else if key == "Escape" then Just Abort
+     else if ctrl && key == "l" then Just FocusPrompt
+     else if ctrl && key == "e" then Just ToggleFileTree
+     else if key == "Escape" then Just CloseModals
      else Nothing

@@ -44,7 +44,7 @@ render state = case Array.head state.questions of
     HH.div [ HP.class_ (H.ClassName "dialog-overlay") ]
       [ HH.div [ HP.class_ (H.ClassName "dialog-content") ]
           [ HH.div [ HP.class_ (H.ClassName "dialog-title") ]
-              [ HH.text "question" ]
+              [ HH.text "Question" ]
           , HH.div [ HP.class_ (H.ClassName "dialog-body") ]
               [ HH.div [ HP.class_ (H.ClassName "question-text") ] [ HH.text q.question ]
               , HH.div [ HP.class_ (H.ClassName "question-options") ]
@@ -55,12 +55,12 @@ render state = case Array.head state.questions of
                   [ HP.classes [ H.ClassName "btn", H.ClassName "btn-accent" ]
                   , HE.onClick \_ -> ClickSubmit q.id
                   ]
-                  [ HH.text "submit" ]
+                  [ HH.text "Submit" ]
               , HH.button
                   [ HP.classes [ H.ClassName "btn", H.ClassName "btn-error" ]
                   , HE.onClick \_ -> ClickReject q.id
                   ]
-                  [ HH.text "skip" ]
+                  [ HH.text "Skip" ]
               ]
           ]
       ]

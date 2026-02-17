@@ -50,6 +50,7 @@ commands =
   , { id: "session.delete", label: "Delete Session", shortcut: "" }
   , { id: "model.switch", label: "Switch Model", shortcut: "Ctrl+M" }
   , { id: "agent.switch", label: "Switch Agent", shortcut: "" }
+  , { id: "settings", label: "Settings", shortcut: "" }
   , { id: "display.thinking", label: "Toggle Thinking", shortcut: "Ctrl+T" }
   , { id: "display.sidebar", label: "Toggle Sidebar", shortcut: "Ctrl+B" }
   ]
@@ -78,7 +79,7 @@ render state
             ]
             [ HH.input
                 [ HP.class_ (H.ClassName "palette-input")
-                , HP.placeholder "type a command..."
+                , HP.placeholder "Type a command..."
                 , HP.value state.filter
                 , HE.onValueInput UpdateFilter
                 , HE.onKeyDown HandleKey

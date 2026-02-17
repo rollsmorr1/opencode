@@ -69,7 +69,7 @@ render state
             [ HP.class_ (H.ClassName "palette-content")
             , HE.onClick \e -> StopProp e
             ]
-            [ HH.div [ HP.class_ (H.ClassName "palette-header") ] [ HH.text "select agent" ]
+            [ HH.div [ HP.class_ (H.ClassName "palette-header") ] [ HH.text "Select Agent" ]
             , HH.div [ HP.class_ (H.ClassName "palette-list") ]
                 (map renderAgent state.agents)
             ]

@@ -2,7 +2,7 @@ module WeaponUI.App where
 
 import Prelude
 
-import Data.Argonaut (Json, decodeJson, stringify)
+import Data.Argonaut (Json, decodeJson, encodeJson, stringify)
 import Data.Argonaut.Core (toObject)
 import Foreign.Object as Object
 import Data.Array as Array
@@ -19,7 +19,10 @@ import Halogen.HTML as HH
 import Halogen.HTML.Properties as HP
 import Halogen.Subscription as HS
 import Type.Proxy (Proxy(..))
-import Weapon.Types (Event(..), Message, MessageId, Part(..), PermissionRequest, Question, Session, SessionId, Todo, TokenUsage, decodeMessage, textPrompt)
+import Data.String as Data.String
+import Data.Int (fromString) as Int
+import Effect (Effect) as Effect
+import Weapon.Types (Event(..), Message, MessageId, Part(..), PermissionRequest, Question, Session, SessionId(..), Todo, TokenUsage, decodeMessage, textPrompt)
 import WeaponUI.Client (Config)
 import Weapon.WebSocket as WS
 import Web.Event.EventTarget as ET
@@ -27,17 +30,24 @@ import Web.HTML (window)
 import Web.HTML.Window as Window
 import Web.UIEvent.KeyboardEvent as KE
 import Web.UIEvent.KeyboardEvent.EventTypes as KET
+import Halogen.HTML.Events as HE
 import WeaponUI.AgentSelector as AgentSelector
+import WeaponUI.Electron as Electron
 import WeaponUI.Client as Client
 import WeaponUI.CommandPalette as Palette
+import WeaponUI.FileTree as FileTree
+import WeaponUI.Icon as Icon
 import WeaponUI.Keyboard as Keyboard
 import WeaponUI.Footer as Footer
 import WeaponUI.InfoPanel as InfoPanel
+import WeaponUI.Markdown as Markdown
 import WeaponUI.ModelSelector as ModelSelector
 import WeaponUI.Permission as Permission
 import WeaponUI.Prompt as Prompt
 import WeaponUI.Question as Question
+import WeaponUI.Settings as Settings
 import WeaponUI.Sidebar as Sidebar
+import WeaponUI.Storage as Storage
 import WeaponUI.Thread as Thread
 
 type PartEntry = { id :: String, part :: Part }
@@ -71,6 +81,10 @@ type State =
   , agentSelectorOpen :: Boolean
   , selectedModel :: Maybe { providerID :: String, modelID :: String }
   , selectedAgent :: String
+  , activeProject :: Maybe { id :: String, worktree :: String }
+  , sidebarVisible :: Boolean
+  , settingsOpen :: Boolean
+  , fileTreeOpen :: Boolean
   , eventSource :: Maybe WS.EventSource
   }
 
@@ -84,8 +98,13 @@ data Action
   | HandlePalette Palette.Output
   | HandleModelSelector ModelSelector.Output
   | HandleAgentSelector AgentSelector.Output
+  | HandleSettings Settings.Output
+  | HandleFileTree FileTree.Output
   | HandleKeyboard Keyboard.Command
+  | DismissError
+  | ToggleFileTree
   | TogglePalette
+  | ToggleSidebar
 
 type Slots =
   ( sidebar :: forall q. H.Slot q Sidebar.Output Unit
@@ -96,6 +115,8 @@ type Slots =
   , palette :: forall q. H.Slot q Palette.Output Unit
   , modelSelector :: forall q. H.Slot q ModelSelector.Output Unit
   , agentSelector :: forall q. H.Slot q AgentSelector.Output Unit
+  , settings :: forall q. H.Slot q Settings.Output Unit
+  , fileTree :: forall q. H.Slot q FileTree.Output Unit
   , infoPanel :: forall q. H.Slot q Void Unit
   , footer :: forall q. H.Slot q Void Unit
   )
@@ -108,6 +129,8 @@ _question = Proxy :: Proxy "question"
 _palette = Proxy :: Proxy "palette"
 _modelSelector = Proxy :: Proxy "modelSelector"
 _agentSelector = Proxy :: Proxy "agentSelector"
+_settings = Proxy :: Proxy "settings"
+_fileTree = Proxy :: Proxy "fileTree"
 _infoPanel = Proxy :: Proxy "infoPanel"
 _footer = Proxy :: Proxy "footer"
 
@@ -135,6 +158,10 @@ component = H.mkComponent
       , agentSelectorOpen: false
       , selectedModel: Nothing
       , selectedAgent: "build"
+      , activeProject: Nothing
+      , sidebarVisible: true
+      , settingsOpen: false
+      , fileTreeOpen: false
       , eventSource: Nothing
       }
   , render
@@ -146,19 +173,60 @@ component = H.mkComponent
 
 render :: forall m. MonadAff m => State -> H.ComponentHTML Action Slots m
 render state =
-  HH.div [ HP.class_ (H.ClassName "layout") ]
-    [ HH.slot _sidebar unit Sidebar.component sidebarInput HandleSidebar
-    , HH.div [ HP.class_ (H.ClassName "thread") ]
-        [ HH.slot _thread unit Thread.component threadInput absurd
-        , HH.slot _prompt unit Prompt.component promptInput HandlePrompt
+  HH.div [ HP.classes (map H.ClassName $ ["layout"] <> (if state.sidebarVisible then [] else ["sidebar-collapsed"]) <> (if state.fileTreeOpen then ["filetree-open"] else [])) ]
+    [ HH.div [ HP.class_ (H.ClassName "titlebar") ]
+        [ HH.div [ HP.class_ (H.ClassName "titlebar-left") ]
+            [ HH.button [ HP.class_ (H.ClassName "titlebar-btn"), HE.onClick \_ -> TogglePalette ]
+                [ Icon.icon "menu" ]
+            , HH.button [ HP.classes (map H.ClassName $ ["titlebar-btn"] <> if state.sidebarVisible then ["active"] else []), HE.onClick \_ -> ToggleSidebar ]
+                [ Icon.icon "panel-left" ]
+            , HH.button [ HP.class_ (H.ClassName "titlebar-btn"), HE.onClick \_ -> HandlePalette (Palette.Execute "settings") ]
+                [ Icon.icon "settings" ]
+            , HH.button [ HP.classes (map H.ClassName $ ["titlebar-btn"] <> if state.fileTreeOpen then ["active"] else []), HE.onClick \_ -> ToggleFileTree ]
+                [ Icon.icon "panel-right" ]
+            ]
+        , HH.div [ HP.class_ (H.ClassName "titlebar-center") ] []
+        , HH.div [ HP.class_ (H.ClassName "titlebar-right") ] []
         ]
-    , HH.slot _infoPanel unit InfoPanel.component infoPanelInput absurd
+    , HH.slot _sidebar unit Sidebar.component sidebarInput HandleSidebar
+    , case state.active of
+        Nothing ->
+          HH.div [ HP.class_ (H.ClassName "welcome") ]
+            [ HH.div [ HP.class_ (H.ClassName "welcome-inner") ]
+                [ HH.div [ HP.class_ (H.ClassName "welcome-title") ] [ HH.text "OmegaCode" ]
+                , HH.div [ HP.class_ (H.ClassName "welcome-subtitle") ] [ HH.text "AI Coding Agent" ]
+                , HH.div [ HP.class_ (H.ClassName "welcome-project") ]
+                    [ HH.div [ HP.class_ (H.ClassName "welcome-project-path") ] [ HH.text state.directory ]
+                    , HH.div [ HP.class_ (H.ClassName "welcome-project-version") ] [ HH.text ("v" <> state.version) ]
+                    ]
+                , HH.slot _prompt unit Prompt.component promptInput HandlePrompt
+                ]
+            ]
+        Just _ ->
+          HH.div [ HP.class_ (H.ClassName "thread") ]
+            [ HH.slot _thread unit Thread.component threadInput absurd
+            , if Array.null activeMessages
+                then HH.div [ HP.class_ (H.ClassName "session-empty") ]
+                  [ HH.div [ HP.class_ (H.ClassName "session-empty-title") ] [ HH.text "New Session" ]
+                  , HH.div [ HP.class_ (H.ClassName "session-empty-path") ] [ HH.text state.directory ]
+                  ]
+                else HH.text ""
+            , HH.slot _prompt unit Prompt.component promptInput HandlePrompt
+            ]
     , case Array.head state.permissions of
         Nothing -> HH.text ""
         Just _ -> HH.slot _permission unit Permission.component state.permissions HandlePermission
     , case Array.head state.questions of
         Nothing -> HH.text ""
         Just _ -> HH.slot _question unit Question.component state.questions HandleQuestion
+    , case Array.head state.errors of
+        Nothing -> HH.text ""
+        Just err -> HH.div [ HP.class_ (H.ClassName "error-toast") ]
+          [ HH.span [ HP.class_ (H.ClassName "error-toast-text") ] [ HH.text err.error ]
+          , HH.button [ HP.class_ (H.ClassName "error-toast-dismiss"), HE.onClick \_ -> DismissError ] [ HH.text "x" ]
+          ]
+    , HH.slot _settings unit Settings.component { open: state.settingsOpen, config: state.config } HandleSettings
+    , HH.slot _fileTree unit FileTree.component { open: state.fileTreeOpen, config: state.config } HandleFileTree
     , HH.slot _palette unit Palette.component { open: state.paletteOpen } HandlePalette
     , HH.slot _modelSelector unit ModelSelector.component
         { open: state.modelSelectorOpen
@@ -174,7 +242,8 @@ render state =
     ]
   where
   sidebarInput =
-    { sessions: Array.sortBy (\a b -> compare b.time.updated a.time.updated) state.sessions
+    { sessions: Array.sortBy (\a b -> compare b.time.updated a.time.updated)
+        (Array.filter (\s -> s.parentID == Nothing) state.sessions)
     , active: state.active
     , status: state.sessionStatus
     , todos: case state.active of
@@ -190,6 +259,9 @@ render state =
   threadInput =
     { messages: activeMessages
     , active: state.active
+    , status: case state.active of
+        Nothing -> "idle"
+        Just sid -> fromMaybe "idle" (Map.lookup sid state.sessionStatus)
     }
   promptInput =
     { active: state.active
@@ -211,9 +283,9 @@ render state =
         Nothing -> "idle"
         Just sid -> fromMaybe "idle" (Map.lookup sid state.sessionStatus)
     , cost: state.cost
-    , turnCost: state.turnCost
     , mode: state.mode
     , permissions: Array.length state.permissions
+    , tokens: state.tokens
     }
   activeMessages = case state.active of
     Nothing -> []
@@ -229,6 +301,9 @@ render state =
 handleAction :: forall o m. MonadAff m => Action -> H.HalogenM State Action Slots o m Unit
 handleAction = case _ of
   Initialize -> do
+    url <- liftAff Electron.getServerUrl
+    let parsed = parseServerUrl url
+    H.modify_ \s -> s { config = s.config { baseUrl = parsed.baseUrl, port = parsed.port } }
     state <- H.get
     result <- liftAff $ Client.healthCheck state.config
     case result of
@@ -237,19 +312,40 @@ handleAction = case _ of
     paths <- liftAff $ Client.getPaths state.config
     case paths of
       Left _ -> pure unit
-      Right p -> H.modify_ \s -> s
-        { directory = p.worktree
-        , config = s.config { directory = p.worktree }
-        }
+      Right p -> do
+        proj <- liftAff $ Client.getCurrentProject state.config
+        let projId = case proj of
+              Right pj -> extractProjectId pj
+              Left _ -> ""
+        H.modify_ \s -> s
+          { directory = p.worktree
+          , config = s.config { directory = p.worktree }
+          , activeProject = Just { id: projId, worktree: p.worktree }
+          }
     fresh <- H.get
     sessions <- liftAff $ Client.listSessions fresh.config
+    savedSession <- liftEffect $ Storage.get "activeSession"
+    savedModel <- liftEffect $ Storage.get "selectedModel"
+    savedAgent <- liftEffect $ Storage.get "selectedAgent"
     case sessions of
       Left err -> liftEffect $ Console.log $ "Failed to list sessions: " <> show err
       Right s -> do
-        H.modify_ _ { sessions = s, active = _.id <$> Array.head s }
-        case Array.head s of
+        let restored = case savedSession of
+              Just sid -> Array.find (\ses -> ses.id == SessionId sid) s <#> _.id
+              Nothing -> _.id <$> Array.head s
+        H.modify_ _ { sessions = s, active = restored }
+        case restored of
           Nothing -> pure unit
-          Just first -> loadMessages first.id
+          Just sid -> loadMessages sid
+    case savedModel of
+      Just m -> case Data.String.split (Data.String.Pattern "/") m of
+        parts | Array.length parts == 2 ->
+          H.modify_ _ { selectedModel = Just { providerID: fromMaybe "" (Array.index parts 0), modelID: fromMaybe "" (Array.index parts 1) } }
+        _ -> pure unit
+      Nothing -> pure unit
+    case savedAgent of
+      Just a -> H.modify_ _ { selectedAgent = a }
+      Nothing -> pure unit
     H.modify_ _ { connection = Connecting }
     es <- liftAff $ WS.connect { baseUrl: fresh.config.baseUrl, port: fresh.config.port } (Just fresh.directory)
     H.modify_ _ { eventSource = Just es }
@@ -334,7 +430,8 @@ handleAction = case _ of
     MessageRemoved r ->
       H.modify_ \s -> s { messages = Map.delete r.messageID s.messages }
 
-    MessagePartUpdated r ->
+    MessagePartUpdated r -> do
+      liftEffect $ streamPartToDOM r.partId r.part
       H.modify_ \s -> s
         { messages = Map.alter
             (\existing -> case existing of
@@ -371,17 +468,31 @@ handleAction = case _ of
   HandleSidebar output -> case output of
     Sidebar.SelectSession sid -> do
       H.modify_ _ { active = Just sid }
+      let (SessionId s) = sid
+      liftEffect $ Storage.set "activeSession" s
       loadMessages sid
 
     Sidebar.CreateSession -> do
-      state <- H.get
-      result <- liftAff $ Client.createSession state.config
+      result <- liftAff Electron.openDirectory
       case result of
-        Left err -> liftEffect $ Console.log $ "Failed to create session: " <> show err
-        Right session -> H.modify_ \s -> s
-          { sessions = Array.snoc s.sessions session
-          , active = Just session.id
-          }
+        Nothing -> pure unit
+        Just dir -> do
+          state <- H.get
+          let cfg = state.config { directory = dir }
+          res <- liftAff $ Client.createSession cfg
+          case res of
+            Left err -> liftEffect $ Console.log $ "Failed to create session: " <> show err
+            Right session -> do
+              let (SessionId sid) = session.id
+              liftEffect $ Storage.set "activeSession" sid
+              H.modify_ \s -> s
+                { config = cfg
+                , directory = dir
+                , sessions = if Array.any (\ses -> ses.id == session.id) s.sessions
+                    then s.sessions
+                    else Array.snoc s.sessions session
+                , active = Just session.id
+                }
 
     Sidebar.DeleteSession sid -> do
       state <- H.get
@@ -403,16 +514,19 @@ handleAction = case _ of
       state <- H.get
       void $ liftAff $ Client.summarizeSession state.config sid
 
-    Sidebar.RenameSession _ -> pure unit
+    Sidebar.RenameSession sid title -> do
+      state <- H.get
+      void $ liftAff $ Client.updateSession state.config sid { title }
     Sidebar.ExportSession _ -> pure unit
+    Sidebar.OpenSettings -> H.modify_ _ { settingsOpen = true }
 
   HandlePrompt output -> case output of
-    Prompt.Send text -> do
+    Prompt.Send text _ -> do
       state <- H.get
       case state.active of
         Nothing -> pure unit
         Just sid -> void $ liftAff $ Client.sendPromptFull state.config sid
-          { parts: [ { type: "text", text } ]
+          { parts: [ encodeJson { type: "text", text } ]
           , model: state.selectedModel
           , agent: if state.selectedAgent == "build" then Nothing else Just state.selectedAgent
           }
@@ -428,6 +542,7 @@ handleAction = case _ of
       "/share" -> handleAction (HandlePalette (Palette.Execute "session.share"))
       "/abort" -> handleAction (HandlePalette (Palette.Execute "session.abort"))
       "/compact" -> handleAction (HandlePalette (Palette.Execute "session.compact"))
+      "/settings" -> H.modify_ _ { settingsOpen = true }
       _ -> pure unit
     Prompt.OpenModelSelector -> H.modify_ _ { modelSelectorOpen = true }
     Prompt.OpenAgentSelector -> H.modify_ _ { agentSelectorOpen = true }
@@ -449,11 +564,15 @@ handleAction = case _ of
       H.modify_ \s -> s { questions = Array.filter (\q -> q.id /= id) s.questions }
 
   HandleModelSelector output -> case output of
-    ModelSelector.Select m -> H.modify_ _ { selectedModel = Just m, modelSelectorOpen = false }
+    ModelSelector.Select m -> do
+      liftEffect $ Storage.set "selectedModel" (m.providerID <> "/" <> m.modelID)
+      H.modify_ _ { selectedModel = Just m, modelSelectorOpen = false }
     ModelSelector.Close -> H.modify_ _ { modelSelectorOpen = false }
 
   HandleAgentSelector output -> case output of
-    AgentSelector.Select a -> H.modify_ _ { selectedAgent = a, agentSelectorOpen = false }
+    AgentSelector.Select a -> do
+      liftEffect $ Storage.set "selectedAgent" a
+      H.modify_ _ { selectedAgent = a, agentSelectorOpen = false }
     AgentSelector.Close -> H.modify_ _ { agentSelectorOpen = false }
 
   HandlePalette output -> case output of
@@ -484,21 +603,37 @@ handleAction = case _ of
           Just sid -> void $ liftAff $ Client.revertSession state.config sid
         "model.switch" -> H.modify_ _ { modelSelectorOpen = true }
         "agent.switch" -> H.modify_ _ { agentSelectorOpen = true }
+        "settings" -> H.modify_ _ { settingsOpen = true }
         _ -> pure unit
     Palette.Close -> H.modify_ _ { paletteOpen = false }
+
+  HandleSettings output -> case output of
+    Settings.Close -> H.modify_ _ { settingsOpen = false }
+
+  HandleFileTree output -> case output of
+    FileTree.Close -> H.modify_ _ { fileTreeOpen = false }
 
   HandleKeyboard cmd -> case cmd of
     Keyboard.OpenPalette -> H.modify_ _ { paletteOpen = true }
     Keyboard.NewSession -> handleAction (HandleSidebar Sidebar.CreateSession)
-    Keyboard.ToggleSidebar -> pure unit
+    Keyboard.ToggleSidebar -> handleAction ToggleSidebar
     Keyboard.ToggleThinking -> pure unit
-    Keyboard.Abort -> do
+    Keyboard.CloseModals -> do
       state <- H.get
-      case state.active of
+      if state.settingsOpen then H.modify_ _ { settingsOpen = false }
+      else if state.modelSelectorOpen then H.modify_ _ { modelSelectorOpen = false }
+      else if state.agentSelectorOpen then H.modify_ _ { agentSelectorOpen = false }
+      else if state.paletteOpen then H.modify_ _ { paletteOpen = false }
+      else case state.active of
         Nothing -> pure unit
         Just sid -> void $ liftAff $ Client.abortSession state.config sid
+    Keyboard.FocusPrompt -> pure unit
+    Keyboard.ToggleFileTree -> handleAction ToggleFileTree
 
+  DismissError -> H.modify_ \s -> s { errors = Array.drop 1 s.errors }
+  ToggleFileTree -> H.modify_ \s -> s { fileTreeOpen = not s.fileTreeOpen }
   TogglePalette -> H.modify_ \s -> s { paletteOpen = not s.paletteOpen }
+  ToggleSidebar -> H.modify_ \s -> s { sidebarVisible = not s.sidebarVisible }
   where
   loadMessages sid = do
     state <- H.get
@@ -537,3 +672,29 @@ upsertPartById pid part parts =
   in case idx of
     Just i -> fromMaybe parts (Array.updateAt i entry parts)
     Nothing -> Array.snoc parts entry
+
+streamPartToDOM :: String -> Part -> Effect.Effect Unit
+streamPartToDOM partId = case _ of
+  TextPart r -> Markdown.updateStreamElement partId (Markdown.parseMarkdown r.text)
+  _ -> pure unit
+
+parseServerUrl :: String -> { baseUrl :: String, port :: Int }
+parseServerUrl url =
+  let parts = Data.String.split (Data.String.Pattern ":") url
+      len = Array.length parts
+  in case len of
+    3 ->
+      let portStr = fromMaybe "4096" (Array.last parts)
+          port = fromMaybe 4096 (Int.fromString portStr)
+          base = Data.String.take (Data.String.length url - Data.String.length portStr - 1) url
+      in { baseUrl: base, port }
+    _ -> { baseUrl: url, port: 4096 }
+
+extractProjectId :: Json -> String
+extractProjectId json = case toObject json of
+  Nothing -> ""
+  Just obj -> case Object.lookup "id" obj of
+    Just idJ -> case decodeJson idJ of
+      Right s -> s
+      Left _ -> ""
+    Nothing -> ""

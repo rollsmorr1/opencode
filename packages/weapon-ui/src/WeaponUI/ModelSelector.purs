@@ -87,7 +87,7 @@ render state
             ]
             [ HH.input
                 [ HP.class_ (H.ClassName "palette-input")
-                , HP.placeholder "search models..."
+                , HP.placeholder "Search models..."
                 , HP.value state.filter
                 , HE.onValueInput UpdateFilter
                 , HE.onKeyDown HandleKey
@@ -95,7 +95,7 @@ render state
                 ]
             , HH.div [ HP.class_ (H.ClassName "palette-list") ]
                 (if state.loading
-                  then [ HH.div [ HP.class_ (H.ClassName "palette-empty") ] [ HH.text "loading..." ] ]
+                  then [ HH.div [ HP.class_ (H.ClassName "palette-empty") ] [ HH.text "Loading..." ] ]
                   else renderProviders state)
             ]
         ]
@@ -105,7 +105,7 @@ renderProviders state =
   let connectedProviders = Array.filter (\p -> Array.elem p.id state.connected) state.providers
       filtered = Array.concatMap (filterModels state.filter) connectedProviders
   in if Array.null filtered
-    then [ HH.div [ HP.class_ (H.ClassName "palette-empty") ] [ HH.text "no matching models" ] ]
+    then [ HH.div [ HP.class_ (H.ClassName "palette-empty") ] [ HH.text "No matching models" ] ]
     else map renderModel filtered
 
 filterModels :: String -> Provider -> Array { providerID :: String, providerName :: String, modelID :: String, modelName :: String }

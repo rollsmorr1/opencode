@@ -15,11 +15,18 @@ module WeaponUI.Client
   , replyPermission
   , replyQuestion
   , rejectQuestion
+  , setAuth
+  , removeAuth
+  , getGlobalConfig
+  , updateGlobalConfig
+  , listProjects
+  , getCurrentProject
   , listAgents
   , listProviders
   , healthCheck
   , getConfig
   , getPaths
+  , listFiles
   , request
   , ApiError(..)
   , MessageEnvelope
@@ -110,7 +117,7 @@ listMessages cfg (SessionId sid) =
   request cfg GET ("/session/" <> sid <> "/message") Nothing
 
 type FullPrompt =
-  { parts :: Array { type :: String, text :: String }
+  { parts :: Array Json
   , model :: Maybe { providerID :: String, modelID :: String }
   , agent :: Maybe String
   }
@@ -159,6 +166,27 @@ rejectQuestion :: Config -> String -> Aff (Either ApiError Unit)
 rejectQuestion cfg id =
   request cfg POST ("/question/" <> id <> "/reject") Nothing
 
+setAuth :: Config -> String -> String -> Aff (Either ApiError Unit)
+setAuth cfg providerID key =
+  request cfg PUT ("/auth/" <> providerID) (Just $ RequestBody.json $ encodeJson { type: "api", key })
+
+removeAuth :: Config -> String -> Aff (Either ApiError Unit)
+removeAuth cfg providerID =
+  request cfg DELETE ("/auth/" <> providerID) Nothing
+
+getGlobalConfig :: Config -> Aff (Either ApiError Json)
+getGlobalConfig cfg = request cfg GET "/global/config" Nothing
+
+updateGlobalConfig :: Config -> Json -> Aff (Either ApiError Unit)
+updateGlobalConfig cfg body =
+  request cfg PATCH "/global/config" (Just $ RequestBody.json body)
+
+listProjects :: Config -> Aff (Either ApiError Json)
+listProjects cfg = request cfg GET "/project" Nothing
+
+getCurrentProject :: Config -> Aff (Either ApiError Json)
+getCurrentProject cfg = request cfg GET "/project/current" Nothing
+
 listAgents :: Config -> Aff (Either ApiError Json)
 listAgents cfg = request cfg GET "/agent" Nothing
 
@@ -173,6 +201,9 @@ getConfig cfg = request cfg GET "/global/config" Nothing
 
 getPaths :: Config -> Aff (Either ApiError { worktree :: String, directory :: String })
 getPaths cfg = request cfg GET "/path" Nothing
+
+listFiles :: Config -> String -> Aff (Either ApiError Json)
+listFiles cfg filePath = request cfg GET ("/file?path=" <> filePath) Nothing
 
 request
   :: forall a

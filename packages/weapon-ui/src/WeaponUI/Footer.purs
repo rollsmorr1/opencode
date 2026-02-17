@@ -7,15 +7,16 @@ import Data.Number.Format (fixed, toStringWith)
 import Halogen as H
 import Halogen.HTML as HH
 import Halogen.HTML.Properties as HP
+import Weapon.Types (TokenUsage)
 
 type Input =
   { connection :: String
   , version :: String
   , status :: String
   , cost :: Number
-  , turnCost :: Number
   , mode :: String
   , permissions :: Int
+  , tokens :: Maybe TokenUsage
   }
 
 data Action = Receive Input
@@ -47,10 +48,10 @@ render state =
     , HH.div [ HP.class_ (H.ClassName "footer-center") ]
         [ HH.span [ HP.classes [ H.ClassName "status-label", H.ClassName statusClass ] ]
             [ HH.text statusLabel ]
-        , if state.turnCost > 0.0
-            then HH.span [ HP.class_ (H.ClassName "turn-cost") ]
-              [ HH.text ("$" <> toStringWith (fixed 4) state.turnCost) ]
-            else HH.text ""
+        , case state.tokens of
+            Just t -> HH.span [ HP.class_ (H.ClassName "footer-tokens") ]
+              [ HH.text (show t.input <> "/" <> show t.output <> " tokens") ]
+            Nothing -> HH.text ""
         ]
     , HH.div [ HP.class_ (H.ClassName "footer-right") ]
         [ if state.permissions > 0
