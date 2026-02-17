@@ -32,6 +32,8 @@ package:
     - media-types
     - console
     - unsafe-coerce
+    - nullable
+    - aff-promise
 
 workspace:
   packageSet:

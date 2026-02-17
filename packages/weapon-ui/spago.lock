@@ -6,6 +6,7 @@
         "core": {
           "dependencies": [
             "aff",
+            "aff-promise",
             "affjax",
             "affjax-web",
             "argonaut",
@@ -23,6 +24,7 @@
             "maybe",
             "media-types",
             "newtype",
+            "nullable",
             "ordered-collections",
             "prelude",
             "radix-halogen",

@@ -1,64 +1,153 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>weapon</title>
-  <link rel="stylesheet" href="style.css" />
-  <link rel="manifest" href="manifest.json" />
-</head>
-<body>
-  <div id="app"></div>
-  <script type="module">
-    import { main } from "./dist/weapon-ui.js";
-    main();
-    document.addEventListener("contextmenu", (e) => {
-      if (e.target.closest(".session-item")) e.preventDefault();
-    });
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Weapon</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="dist/stream.js"></script>
+    <script src="ascii-bg.js" defer></script>
+    <link rel="manifest" href="manifest.json" />
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import { main } from "./dist/weapon-ui.js"
+      main()
 
-    // Resizable panels — updates grid-template-columns on .layout
-    setTimeout(() => {
-      const layout = document.querySelector(".layout");
-      if (!layout) return;
-      const sidebar = document.querySelector(".sidebar");
-      const infoPanel = document.querySelector(".info-panel");
+      document.addEventListener("contextmenu", (e) => {
+        if (e.target.closest(".session-item")) e.preventDefault()
+      })
 
-      function addHandle(panel, cls) {
-        const h = document.createElement("div");
-        h.className = "resize-handle " + cls;
-        panel.appendChild(h);
-        return h;
-      }
+      // Copy button on code blocks
+      document.addEventListener("click", (e) => {
+        if (e.target.closest(".copy-btn")) {
+          const pre = e.target.closest("pre") || e.target.closest(".tool-diff-body") || e.target.closest(".tool-terminal-output")
+          if (pre) {
+            navigator.clipboard.writeText(pre.innerText).then(() => {
+              const btn = e.target.closest(".copy-btn")
+              btn.textContent = "Copied!"
+              setTimeout(() => { btn.textContent = "Copy" }, 1500)
+            })
+          }
+        }
+      })
 
-      function drag(e, startX, startW, cssVar, dir) {
-        e.preventDefault();
-        document.body.style.cursor = "col-resize";
-        document.body.style.userSelect = "none";
-        const onMove = (ev) => {
-          const w = Math.max(140, Math.min(400, startW + dir * (ev.clientX - startX)));
-          layout.style.setProperty(cssVar, w + "px");
-        };
-        const onUp = () => {
-          document.removeEventListener("mousemove", onMove);
-          document.removeEventListener("mouseup", onUp);
-          document.body.style.cursor = "";
-          document.body.style.userSelect = "";
-        };
-        document.addEventListener("mousemove", onMove);
-        document.addEventListener("mouseup", onUp);
+      // Inject copy buttons into code blocks
+      const injectCopyButtons = () => {
+        document.querySelectorAll("pre:not([data-copy]), .tool-terminal-output:not([data-copy])").forEach((el) => {
+          el.setAttribute("data-copy", "1")
+          el.style.position = "relative"
+          const btn = document.createElement("button")
+          btn.className = "copy-btn"
+          btn.textContent = "Copy"
+          el.appendChild(btn)
+        })
       }
+      const copyObserver = new MutationObserver(injectCopyButtons)
+      copyObserver.observe(document.getElementById("app"), { childList: true, subtree: true })
 
-      if (sidebar) {
-        addHandle(sidebar, "resize-handle-right").addEventListener("mousedown", (e) => {
-          drag(e, e.clientX, sidebar.offsetWidth, "--sidebar-w", 1);
-        });
-      }
-      if (infoPanel) {
-        addHandle(infoPanel, "resize-handle-left").addEventListener("mousedown", (e) => {
-          drag(e, e.clientX, infoPanel.offsetWidth, "--info-w", -1);
-        });
-      }
-    }, 500);
-  </script>
-</body>
+      // Auto-resize textarea
+      document.addEventListener("input", (e) => {
+        if (e.target.classList && e.target.classList.contains("prompt-input")) {
+          e.target.style.height = "auto"
+          e.target.style.height = Math.min(e.target.scrollHeight, 200) + "px"
+        }
+      })
+
+
+      // Auto-focus prompt on session change + Ctrl+L shortcut
+      const focusObserver = new MutationObserver(() => {
+        const prompt = document.querySelector(".prompt-input")
+        if (prompt && document.activeElement !== prompt) {
+          // Only auto-focus if no modal is open
+          if (!document.querySelector(".dialog-overlay")) {
+            prompt.focus()
+          }
+        }
+      })
+      // Watch for session switches (thread content changes)
+      setTimeout(() => {
+        const app = document.getElementById("app")
+        if (app) focusObserver.observe(app, { childList: true, subtree: false })
+      }, 1000)
+
+      // Auto-scroll: stay pinned to bottom unless user scrolls up
+      ;(function () {
+        let pinned = true
+        const THRESHOLD = 80
+
+        function getContainer() {
+          return document.querySelector(".messages")
+        }
+
+        function scrollToBottom(el) {
+          el.scrollTop = el.scrollHeight
+        }
+
+        function isNearBottom(el) {
+          return el.scrollHeight - el.scrollTop - el.clientHeight < THRESHOLD
+        }
+
+        document.addEventListener(
+          "scroll",
+          (e) => {
+            const el = e.target
+            if (el && el.classList && el.classList.contains("messages")) {
+              pinned = isNearBottom(el)
+            }
+          },
+          true,
+        )
+
+        const observer = new MutationObserver(() => {
+          const el = getContainer()
+          if (el && pinned) {
+            requestAnimationFrame(() => scrollToBottom(el))
+          }
+        })
+
+        // Watch for the messages container to appear, then observe it
+        const appObserver = new MutationObserver(() => {
+          const el = getContainer()
+          if (el && !el._observed) {
+            el._observed = true
+            observer.observe(el, { childList: true, subtree: true, characterData: true })
+            pinned = true
+            scrollToBottom(el)
+          }
+        })
+        appObserver.observe(document.getElementById("app"), { childList: true, subtree: true })
+      })()
+
+      // Custom window controls (Windows/Linux only — macOS uses native traffic lights)
+      setTimeout(() => {
+        if (!window.electronAPI) return
+        const right = document.querySelector(".titlebar-right")
+        if (!right) return
+
+        function btn(cls, label, fn) {
+          const b = document.createElement("button")
+          b.className = "window-control " + cls
+          b.innerHTML = label
+          b.addEventListener("click", fn)
+          return b
+        }
+
+        right.appendChild(
+          btn("wc-minimize", '<img src="icons/minus.svg" class="icon">', () => window.electronAPI.minimize()),
+        )
+        right.appendChild(
+          btn("wc-maximize", '<img src="icons/square.svg" class="icon">', () => window.electronAPI.maximize()),
+        )
+        right.appendChild(btn("wc-close", '<img src="icons/x.svg" class="icon">', () => window.electronAPI.close()))
+      }, 600)
+    </script>
+  </body>
 </html>
