@@ -3,34 +3,56 @@ module WeaponUI.Client
   , getSession
   , createSession
   , deleteSession
+  , updateSession
   , listMessages
   , sendPrompt
+  , sendPromptFull
+  , FullPrompt
   , abortSession
+  , shareSession
+  , summarizeSession
+  , revertSession
   , replyPermission
   , replyQuestion
+  , rejectQuestion
+  , listAgents
+  , listProviders
   , healthCheck
   , getConfig
+  , getPaths
   , request
   , ApiError(..)
   , MessageEnvelope
+  , Config
   ) where
 
 import Prelude
 
 import Affjax.Web as Affjax
 import Affjax (defaultRequest, printError)
+import Data.Array as Array
 import Affjax.RequestBody as RequestBody
 import Affjax.RequestHeader (RequestHeader(..))
 import Affjax.ResponseFormat as ResponseFormat
 import Affjax.StatusCode (StatusCode(..))
 import Data.Argonaut (class DecodeJson, Json, decodeJson, encodeJson, printJsonDecodeError)
+import Data.Argonaut.Core (fromObject)
+import Data.String as String
+import Data.Tuple (Tuple(..))
 import Data.Bifunctor (lmap)
 import Data.Either (Either(..))
 import Data.HTTP.Method (Method(..))
 import Data.Maybe (Maybe(..))
 import Data.MediaType (MediaType(..))
 import Effect.Aff (Aff)
-import Weapon.Types (Config, PromptInput, Session, SessionId(..), configUrl)
+import Foreign.Object as Object
+import Weapon.Types (PromptInput, Session, SessionId(..), decodeSession)
+
+type Config =
+  { baseUrl :: String
+  , port :: Int
+  , directory :: String
+  }
 
 data ApiError
   = NetworkError String
@@ -50,28 +72,80 @@ type MessageEnvelope =
   }
 
 listSessions :: Config -> Aff (Either ApiError (Array Session))
-listSessions cfg = request cfg GET "/session" Nothing
+listSessions cfg = do
+  result <- request cfg GET "/session" Nothing
+  pure $ case (result :: Either ApiError (Array Json)) of
+    Left err -> Left err
+    Right jsons -> Right $ Array.mapMaybe (\j -> case decodeSession j of
+      Left _ -> Nothing
+      Right s -> Just s) jsons
 
 getSession :: Config -> SessionId -> Aff (Either ApiError Session)
-getSession cfg (SessionId sid) = request cfg GET ("/session/" <> sid) Nothing
+getSession cfg (SessionId sid) = do
+  result <- request cfg GET ("/session/" <> sid) Nothing
+  pure $ case (result :: Either ApiError Json) of
+    Left err -> Left err
+    Right json -> case decodeSession json of
+      Left err -> Left (DecodeError (printJsonDecodeError err))
+      Right s -> Right s
 
 createSession :: Config -> Aff (Either ApiError Session)
-createSession cfg = request cfg POST "/session" Nothing
+createSession cfg = do
+  result <- request cfg POST "/session" (Just $ RequestBody.json $ encodeJson {})
+  pure $ case (result :: Either ApiError Json) of
+    Left err -> Left err
+    Right json -> case decodeSession json of
+      Left err -> Left (DecodeError (printJsonDecodeError err))
+      Right session -> Right session
 
 deleteSession :: Config -> SessionId -> Aff (Either ApiError Unit)
 deleteSession cfg (SessionId sid) = request cfg DELETE ("/session/" <> sid) Nothing
+
+updateSession :: Config -> SessionId -> { title :: String } -> Aff (Either ApiError Unit)
+updateSession cfg (SessionId sid) body =
+  request cfg PATCH ("/session/" <> sid) (Just $ RequestBody.json $ encodeJson body)
 
 listMessages :: Config -> SessionId -> Aff (Either ApiError (Array MessageEnvelope))
 listMessages cfg (SessionId sid) =
   request cfg GET ("/session/" <> sid <> "/message") Nothing
 
+type FullPrompt =
+  { parts :: Array { type :: String, text :: String }
+  , model :: Maybe { providerID :: String, modelID :: String }
+  , agent :: Maybe String
+  }
+
 sendPrompt :: Config -> SessionId -> PromptInput -> Aff (Either ApiError Unit)
 sendPrompt cfg (SessionId sid) prompt =
   request cfg POST ("/session/" <> sid <> "/prompt_async") (Just $ RequestBody.json $ encodeJson prompt)
 
+sendPromptFull :: Config -> SessionId -> FullPrompt -> Aff (Either ApiError Unit)
+sendPromptFull cfg (SessionId sid) prompt =
+  let obj = Object.fromFoldable $
+        [ Tuple "parts" (encodeJson prompt.parts) ]
+        <> case prompt.model of
+             Just m -> [ Tuple "model" (encodeJson m) ]
+             Nothing -> []
+        <> case prompt.agent of
+             Just a -> [ Tuple "agent" (encodeJson a) ]
+             Nothing -> []
+  in request cfg POST ("/session/" <> sid <> "/prompt_async") (Just $ RequestBody.json $ fromObject obj)
+
 abortSession :: Config -> SessionId -> Aff (Either ApiError Unit)
 abortSession cfg (SessionId sid) =
   request cfg POST ("/session/" <> sid <> "/abort") Nothing
+
+shareSession :: Config -> SessionId -> Aff (Either ApiError Unit)
+shareSession cfg (SessionId sid) =
+  request cfg POST ("/session/" <> sid <> "/share") Nothing
+
+summarizeSession :: Config -> SessionId -> Aff (Either ApiError Unit)
+summarizeSession cfg (SessionId sid) =
+  request cfg POST ("/session/" <> sid <> "/summarize") Nothing
+
+revertSession :: Config -> SessionId -> Aff (Either ApiError Unit)
+revertSession cfg (SessionId sid) =
+  request cfg POST ("/session/" <> sid <> "/revert") Nothing
 
 replyPermission :: Config -> String -> String -> Aff (Either ApiError Unit)
 replyPermission cfg id reply =
@@ -81,11 +155,24 @@ replyQuestion :: Config -> String -> Array { answer :: String } -> Aff (Either A
 replyQuestion cfg id answers =
   request cfg POST ("/question/" <> id <> "/reply") (Just $ RequestBody.json $ encodeJson { answers })
 
+rejectQuestion :: Config -> String -> Aff (Either ApiError Unit)
+rejectQuestion cfg id =
+  request cfg POST ("/question/" <> id <> "/reject") Nothing
+
+listAgents :: Config -> Aff (Either ApiError Json)
+listAgents cfg = request cfg GET "/agent" Nothing
+
+listProviders :: Config -> Aff (Either ApiError Json)
+listProviders cfg = request cfg GET "/provider" Nothing
+
 healthCheck :: Config -> Aff (Either ApiError { healthy :: Boolean, version :: String })
 healthCheck cfg = request cfg GET "/global/health" Nothing
 
-getConfig :: Config -> Aff (Either ApiError { directory :: String })
+getConfig :: Config -> Aff (Either ApiError Json)
 getConfig cfg = request cfg GET "/global/config" Nothing
+
+getPaths :: Config -> Aff (Either ApiError { worktree :: String, directory :: String })
+getPaths cfg = request cfg GET "/path" Nothing
 
 request
   :: forall a
@@ -96,9 +183,12 @@ request
   -> Maybe RequestBody.RequestBody
   -> Aff (Either ApiError a)
 request cfg method path body = do
+  let sep = if String.contains (String.Pattern "?") path then "&" else "?"
+  let base = cfg.baseUrl <> ":" <> show cfg.port
+  let url = base <> path <> sep <> "directory=" <> cfg.directory
   result <- Affjax.request defaultRequest
     { method = Left method
-    , url = configUrl cfg <> path
+    , url = url
     , responseFormat = ResponseFormat.json
     , content = body
     , headers = [ ContentType (MediaType "application/json") ]
