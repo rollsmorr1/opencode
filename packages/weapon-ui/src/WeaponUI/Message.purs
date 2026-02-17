@@ -18,42 +18,46 @@ type MessageWithParts =
   , parts :: Array PartEntry
   }
 
-render :: forall w i. MessageWithParts -> HH.HTML w i
-render msg =
-  HH.div [ HP.classes [ H.ClassName "message", H.ClassName roleClass ] ]
-    [ HH.div [ HP.class_ (H.ClassName "message-header") ]
-        [ HH.span [ HP.classes [ H.ClassName "message-role", H.ClassName roleClass ] ]
-            [ HH.text roleName ]
-        , case msg.info.modelID of
-            Just model -> HH.span [ HP.class_ (H.ClassName "message-model") ] [ HH.text model ]
+type RenderConfig = { showHeader :: Boolean }
+
+render :: forall w i. RenderConfig -> MessageWithParts -> HH.HTML w i
+render cfg msg = case msg.info.role of
+  User -> renderUser msg
+  Assistant -> renderAssistant cfg msg
+
+renderUser :: forall w i. MessageWithParts -> HH.HTML w i
+renderUser msg =
+  HH.div [ HP.class_ (H.ClassName "msg-user") ]
+    (map (\e -> Part.render e.part) visible)
+  where
+  visible = Array.filter (\e -> not (isHidden e.part)) msg.parts
+
+renderAssistant :: forall w i. RenderConfig -> MessageWithParts -> HH.HTML w i
+renderAssistant cfg msg =
+  HH.div [ HP.class_ (H.ClassName "msg-assistant") ]
+    (header <> map (\e -> Part.renderWithId e.id e.part) visible)
+  where
+  visible = Array.filter (\e -> not (isHidden e.part)) msg.parts
+  header = if cfg.showHeader
+    then [ HH.div [ HP.class_ (H.ClassName "msg-meta") ]
+        ([ case msg.info.modelID of
+            Just model -> HH.span [ HP.class_ (H.ClassName "msg-model") ] [ HH.text model ]
             Nothing -> HH.text ""
         , case msg.info.cost of
-            Just c | c > 0.0 -> HH.span [ HP.class_ (H.ClassName "message-cost") ]
+            Just c | c > 0.0 -> HH.span [ HP.class_ (H.ClassName "msg-cost") ]
               [ HH.text ("$" <> toStringWith (fixed 4) c) ]
             _ -> HH.text ""
-        , case msg.info.mode of
-            Just m -> HH.span [ HP.classes [ H.ClassName "mode-badge", H.ClassName (if m == "LOCKED" then "locked" else "armed") ] ]
-              [ HH.text m ]
-            Nothing -> HH.text ""
-        ]
-    , HH.div [ HP.class_ (H.ClassName "message-parts") ]
-        (renderParts msg.parts)
-    ]
-  where
-  roleClass = case msg.info.role of
-    User -> "user"
-    Assistant -> "assistant"
-  roleName = case msg.info.role of
-    User -> "you"
-    Assistant -> "weapon"
+        ] <> case msg.info.mode of
+            Just m -> [ HH.span [ HP.classes [ H.ClassName "mode-badge", H.ClassName (if m == "LOCKED" then "locked" else "armed") ] ]
+              [ HH.text m ] ]
+            Nothing -> [])
+      ]
+    else []
 
-renderParts :: forall w i. Array PartEntry -> Array (HH.HTML w i)
-renderParts entries =
-  let visible = Array.filter (\e -> not (isHiddenPart e.part)) entries
-  in map (\e -> Part.render e.part) visible
-
-isHiddenPart :: Part -> Boolean
-isHiddenPart (StepStartPart _) = true
-isHiddenPart (SnapshotPart _) = true
-isHiddenPart (UnknownPart _) = true
-isHiddenPart _ = false
+isHidden :: Part -> Boolean
+isHidden (StepStartPart _) = true
+isHidden (StepFinishPart _) = true
+isHidden (SnapshotPart _) = true
+isHidden (UnknownPart _) = true
+isHidden (PatchPart _) = true
+isHidden _ = false

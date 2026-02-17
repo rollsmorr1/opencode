@@ -123,6 +123,13 @@ type MessageTime =
   , completed :: Maybe Number
   }
 
+type PartEntry = { id :: String, part :: Part }
+
+type MessageWithParts =
+  { info :: Message
+  , parts :: Array PartEntry
+  }
+
 --------------------------------------------------------------------------------
 -- Part Types (message content)
 --------------------------------------------------------------------------------
@@ -141,9 +148,10 @@ data Part
   | FilePart { path :: String, content :: Maybe String }
   | StepStartPart { snapshot :: Maybe String }
   | StepFinishPart { cost :: Maybe Number, tokens :: Maybe TokenUsage }
-  | PatchPart { path :: Maybe String, content :: Maybe String }
+  | PatchPart { files :: Array String, hash :: Maybe String }
   | SnapshotPart { snapshot :: Maybe String }
   | AgentPart { agent :: Maybe String }
+  | ImagePart { image :: String }
   | UnknownPart { partType :: String, raw :: Json }
 
 instance EncodeJson Part where
@@ -153,9 +161,10 @@ instance EncodeJson Part where
   encodeJson (FilePart r) = encodeJson { type: "file", path: r.path, content: r.content }
   encodeJson (StepStartPart r) = encodeJson { type: "step-start", snapshot: r.snapshot }
   encodeJson (StepFinishPart r) = encodeJson { type: "step-finish", cost: r.cost }
-  encodeJson (PatchPart r) = encodeJson { type: "patch", path: r.path, content: r.content }
+  encodeJson (PatchPart r) = encodeJson { type: "patch", files: r.files, hash: r.hash }
   encodeJson (SnapshotPart r) = encodeJson { type: "snapshot", snapshot: r.snapshot }
   encodeJson (AgentPart r) = encodeJson { type: "agent", agent: r.agent }
+  encodeJson (ImagePart r) = encodeJson { type: "image", image: r.image }
   encodeJson (UnknownPart r) = r.raw
 
 instance DecodeJson Part where
@@ -175,10 +184,18 @@ instance DecodeJson Part where
         tool <- decodeString toolJson
         stateJson <- note (AtKey "state" MissingValue) (Object.lookup "state" obj)
         state <- decodeJson stateJson
-        let input = Object.lookup "input" obj # \m -> case m of
+        -- input and output are nested inside the state object
+        let stateObj = case toObject stateJson of
+              Just so -> so
+              Nothing -> Object.empty
+        let input = case Object.lookup "input" stateObj of
               Just i -> i
-              Nothing -> encodeJson {}
-        let output = Object.lookup "output" obj
+              Nothing -> case Object.lookup "input" obj of
+                Just i -> i
+                Nothing -> encodeJson {}
+        let output = case Object.lookup "output" stateObj of
+              Just o -> Just o
+              Nothing -> Object.lookup "output" obj
         Right (ToolPart { id, tool, state, input, output })
       "reasoning" -> do
         textJson <- note (AtKey "text" MissingValue) (Object.lookup "text" obj)
@@ -213,17 +230,17 @@ instance DecodeJson Part where
               Nothing -> Nothing
         Right (StepFinishPart { cost, tokens })
       "patch" -> do
-        let path = case Object.lookup "path" obj of
-              Just p -> case decodeString p of
+        let files = case Object.lookup "files" obj of
+              Just arr -> case decodeArray decodeString arr of
+                Right fs -> fs
+                Left _ -> []
+              Nothing -> []
+        let hash = case Object.lookup "hash" obj of
+              Just h -> case decodeString h of
                 Right s -> Just s
                 Left _ -> Nothing
               Nothing -> Nothing
-        let content = case Object.lookup "content" obj of
-              Just c -> case decodeString c of
-                Right s -> Just s
-                Left _ -> Nothing
-              Nothing -> Nothing
-        Right (PatchPart { path, content })
+        Right (PatchPart { files, hash })
       "snapshot" -> do
         let snapshot = case Object.lookup "snapshot" obj of
               Just s -> case decodeString s of
@@ -238,6 +255,10 @@ instance DecodeJson Part where
                 Left _ -> Nothing
               Nothing -> Nothing
         Right (AgentPart { agent })
+      "image" -> do
+        imageJson <- note (AtKey "image" MissingValue) (Object.lookup "image" obj)
+        image <- decodeString imageJson
+        Right (ImagePart { image })
       _ -> Right (UnknownPart { partType: typ, raw: json })
 
 data ToolState
@@ -255,14 +276,23 @@ instance Show ToolState where
 instance EncodeJson ToolState where 
   encodeJson s = encodeJson (show s)
 instance DecodeJson ToolState where 
-  decodeJson json = do
-    str <- decodeJson json
-    case str of
-      "pending" -> Right Pending
-      "running" -> Right Running
-      "completed" -> Right Completed
-      "error" -> Right Error
-      _ -> Left (UnexpectedValue json)
+  decodeJson json = case toObject json of
+    Just obj -> case Object.lookup "status" obj of
+      Just s -> case decodeString s of
+        Right "pending" -> Right Pending
+        Right "running" -> Right Running
+        Right "completed" -> Right Completed
+        Right "error" -> Right Error
+        _ -> Left (UnexpectedValue json)
+      Nothing -> Left (AtKey "status" MissingValue)
+    Nothing -> do
+      str <- decodeJson json
+      case str of
+        "pending" -> Right Pending
+        "running" -> Right Running
+        "completed" -> Right Completed
+        "error" -> Right Error
+        _ -> Left (UnexpectedValue json)
 
 --------------------------------------------------------------------------------
 -- Event Types (SSE)
