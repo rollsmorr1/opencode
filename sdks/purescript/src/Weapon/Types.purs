@@ -96,6 +96,15 @@ instance DecodeJson Role where
       "assistant" -> Right Assistant
       other -> Left (UnexpectedValue json)
 
+-- | Token usage breakdown
+type TokenUsage =
+  { total :: Int
+  , input :: Int
+  , output :: Int
+  , reasoning :: Int
+  , cache :: { read :: Int, write :: Int }
+  }
+
 -- | A message in a session
 type Message =
   { id :: MessageId
@@ -105,6 +114,8 @@ type Message =
   , modelID :: Maybe String
   , providerID :: Maybe String
   , cost :: Maybe Number
+  , tokens :: Maybe TokenUsage
+  , mode :: Maybe String
   }
 
 type MessageTime =
@@ -128,12 +139,24 @@ data Part
       }
   | ReasoningPart { text :: String }
   | FilePart { path :: String, content :: Maybe String }
+  | StepStartPart { snapshot :: Maybe String }
+  | StepFinishPart { cost :: Maybe Number, tokens :: Maybe TokenUsage }
+  | PatchPart { path :: Maybe String, content :: Maybe String }
+  | SnapshotPart { snapshot :: Maybe String }
+  | AgentPart { agent :: Maybe String }
+  | UnknownPart { partType :: String, raw :: Json }
 
 instance EncodeJson Part where
   encodeJson (TextPart r) = encodeJson { type: "text", text: r.text }
   encodeJson (ToolPart r) = encodeJson { type: "tool", id: r.id, tool: r.tool, state: r.state, input: r.input, output: r.output }
   encodeJson (ReasoningPart r) = encodeJson { type: "reasoning", text: r.text }
   encodeJson (FilePart r) = encodeJson { type: "file", path: r.path, content: r.content }
+  encodeJson (StepStartPart r) = encodeJson { type: "step-start", snapshot: r.snapshot }
+  encodeJson (StepFinishPart r) = encodeJson { type: "step-finish", cost: r.cost }
+  encodeJson (PatchPart r) = encodeJson { type: "patch", path: r.path, content: r.content }
+  encodeJson (SnapshotPart r) = encodeJson { type: "snapshot", snapshot: r.snapshot }
+  encodeJson (AgentPart r) = encodeJson { type: "agent", agent: r.agent }
+  encodeJson (UnknownPart r) = r.raw
 
 instance DecodeJson Part where
   decodeJson json = do
@@ -170,7 +193,52 @@ instance DecodeJson Part where
                 Left _ -> Nothing
               Nothing -> Nothing
         Right (FilePart { path, content })
-      other -> Left (AtKey "type" (UnexpectedValue typeJson))
+      "step-start" -> do
+        let snapshot = case Object.lookup "snapshot" obj of
+              Just s -> case decodeString s of
+                Right v -> Just v
+                Left _ -> Nothing
+              Nothing -> Nothing
+        Right (StepStartPart { snapshot })
+      "step-finish" -> do
+        let cost = case Object.lookup "cost" obj of
+              Just c -> case decodeNumber c of
+                Right n -> Just n
+                Left _ -> Nothing
+              Nothing -> Nothing
+        let tokens = case Object.lookup "tokens" obj of
+              Just t -> case decodeTokenUsage t of
+                Right tu -> Just tu
+                Left _ -> Nothing
+              Nothing -> Nothing
+        Right (StepFinishPart { cost, tokens })
+      "patch" -> do
+        let path = case Object.lookup "path" obj of
+              Just p -> case decodeString p of
+                Right s -> Just s
+                Left _ -> Nothing
+              Nothing -> Nothing
+        let content = case Object.lookup "content" obj of
+              Just c -> case decodeString c of
+                Right s -> Just s
+                Left _ -> Nothing
+              Nothing -> Nothing
+        Right (PatchPart { path, content })
+      "snapshot" -> do
+        let snapshot = case Object.lookup "snapshot" obj of
+              Just s -> case decodeString s of
+                Right v -> Just v
+                Left _ -> Nothing
+              Nothing -> Nothing
+        Right (SnapshotPart { snapshot })
+      "agent" -> do
+        let agent = case Object.lookup "agent" obj of
+              Just a -> case decodeString a of
+                Right v -> Just v
+                Left _ -> Nothing
+              Nothing -> Nothing
+        Right (AgentPart { agent })
+      _ -> Right (UnknownPart { partType: typ, raw: json })
 
 data ToolState
   = Pending
@@ -212,7 +280,7 @@ data Event
   | SessionError { sessionID :: SessionId, error :: Json }
   | MessageUpdated { info :: Message }
   | MessageRemoved { sessionID :: SessionId, messageID :: MessageId }
-  | MessagePartUpdated { sessionID :: SessionId, messageID :: MessageId, partIndex :: Int, part :: Part }
+  | MessagePartUpdated { sessionID :: SessionId, messageID :: MessageId, partIndex :: Int, partId :: String, part :: Part }
   | MessagePartRemoved { sessionID :: SessionId, messageID :: MessageId, partIndex :: Int }
   | PermissionAsked { sessionID :: SessionId, permissions :: Array PermissionRequest }
   | PermissionReplied { sessionID :: SessionId }
@@ -308,23 +376,43 @@ decodeEventByType eventType props propsJson = case eventType of
     Right (MessageRemoved { sessionID, messageID })
   
   "message.part.updated" -> do
-    sidJson <- note (AtKey "sessionID" MissingValue) (Object.lookup "sessionID" props)
-    sessionID <- SessionId <$> decodeString sidJson
-    midJson <- note (AtKey "messageID" MissingValue) (Object.lookup "messageID" props)
-    messageID <- MessageId <$> decodeString midJson
-    idxJson <- note (AtKey "partIndex" MissingValue) (Object.lookup "partIndex" props)
-    partIndex <- decodeInt idxJson
     partJson <- note (AtKey "part" MissingValue) (Object.lookup "part" props)
     part <- decodeJson partJson
-    Right (MessagePartUpdated { sessionID, messageID, partIndex, part })
+    partObj <- note (TypeMismatch "Object") (toObject partJson)
+    sessionID <- case Object.lookup "sessionID" partObj of
+      Just s -> SessionId <$> decodeString s
+      Nothing -> case Object.lookup "sessionID" props of
+        Just s -> SessionId <$> decodeString s
+        Nothing -> Left (AtKey "sessionID" MissingValue)
+    messageID <- case Object.lookup "messageID" partObj of
+      Just m -> MessageId <$> decodeString m
+      Nothing -> case Object.lookup "messageID" props of
+        Just m -> MessageId <$> decodeString m
+        Nothing -> Left (AtKey "messageID" MissingValue)
+    let partIndex = case Object.lookup "partIndex" props of
+          Just i -> case decodeInt i of
+            Right n -> n
+            Left _ -> -1
+          Nothing -> -1
+    let partId = case Object.lookup "id" partObj of
+          Just i -> case decodeString i of
+            Right s -> s
+            Left _ -> ""
+          Nothing -> ""
+    Right (MessagePartUpdated { sessionID, messageID, partIndex, partId, part })
   
   "message.part.removed" -> do
-    sidJson <- note (AtKey "sessionID" MissingValue) (Object.lookup "sessionID" props)
-    sessionID <- SessionId <$> decodeString sidJson
-    midJson <- note (AtKey "messageID" MissingValue) (Object.lookup "messageID" props)
-    messageID <- MessageId <$> decodeString midJson
-    idxJson <- note (AtKey "partIndex" MissingValue) (Object.lookup "partIndex" props)
-    partIndex <- decodeInt idxJson
+    sessionID <- case Object.lookup "sessionID" props of
+      Just s -> SessionId <$> decodeString s
+      Nothing -> Left (AtKey "sessionID" MissingValue)
+    messageID <- case Object.lookup "messageID" props of
+      Just m -> MessageId <$> decodeString m
+      Nothing -> Left (AtKey "messageID" MissingValue)
+    let partIndex = case Object.lookup "partIndex" props of
+          Just i -> case decodeInt i of
+            Right n -> n
+            Left _ -> -1
+          Nothing -> -1
     Right (MessagePartRemoved { sessionID, messageID, partIndex })
   
   "permission.asked" -> do
@@ -403,7 +491,7 @@ instance EncodeJson Event where
         SessionError r -> encodeJson { sessionID: r.sessionID, error: r.error }
         MessageUpdated r -> encodeJson { info: r.info }
         MessageRemoved r -> encodeJson { sessionID: r.sessionID, messageID: r.messageID }
-        MessagePartUpdated r -> encodeJson { sessionID: r.sessionID, messageID: r.messageID, partIndex: r.partIndex, part: r.part }
+        MessagePartUpdated r -> encodeJson { sessionID: r.sessionID, messageID: r.messageID, partIndex: r.partIndex, partId: r.partId, part: r.part }
         MessagePartRemoved r -> encodeJson { sessionID: r.sessionID, messageID: r.messageID, partIndex: r.partIndex }
         PermissionAsked r -> encodeJson { sessionID: r.sessionID, permissions: r.permissions }
         PermissionReplied r -> encodeJson { sessionID: r.sessionID }
@@ -537,6 +625,39 @@ decodeSessionTime json = do
         Nothing -> Nothing
   Right { created, updated, compacting, archived }
 
+decodeTokenUsage :: Json -> Either JsonDecodeError TokenUsage
+decodeTokenUsage json = do
+  obj <- note (TypeMismatch "Object") (toObject json)
+  totalJson <- note (AtKey "total" MissingValue) (Object.lookup "total" obj)
+  total <- decodeInt totalJson
+  inputJson <- note (AtKey "input" MissingValue) (Object.lookup "input" obj)
+  input <- decodeInt inputJson
+  outputJson <- note (AtKey "output" MissingValue) (Object.lookup "output" obj)
+  output <- decodeInt outputJson
+  let reasoning = case Object.lookup "reasoning" obj of
+        Just r -> case decodeInt r of
+          Right n -> n
+          Left _ -> 0
+        Nothing -> 0
+  cacheJson <- note (AtKey "cache" MissingValue) (Object.lookup "cache" obj)
+  cache <- decodeCacheUsage cacheJson
+  Right { total, input, output, reasoning, cache }
+
+decodeCacheUsage :: Json -> Either JsonDecodeError { read :: Int, write :: Int }
+decodeCacheUsage json = do
+  obj <- note (TypeMismatch "Object") (toObject json)
+  let read = case Object.lookup "read" obj of
+        Just r -> case decodeInt r of
+          Right n -> n
+          Left _ -> 0
+        Nothing -> 0
+  let write = case Object.lookup "write" obj of
+        Just w -> case decodeInt w of
+          Right n -> n
+          Left _ -> 0
+        Nothing -> 0
+  Right { read, write }
+
 decodeMessage :: Json -> Either JsonDecodeError Message
 decodeMessage json = do
   obj <- note (TypeMismatch "Object") (toObject json)
@@ -563,7 +684,17 @@ decodeMessage json = do
           Right n -> Just n
           Left _ -> Nothing
         Nothing -> Nothing
-  Right { id, sessionID, role, time, modelID, providerID, cost }
+  let tokens = case Object.lookup "tokens" obj of
+        Just t -> case decodeTokenUsage t of
+          Right tu -> Just tu
+          Left _ -> Nothing
+        Nothing -> Nothing
+  let mode = case Object.lookup "mode" obj of
+        Just m -> case decodeString m of
+          Right s -> Just s
+          Left _ -> Nothing
+        Nothing -> Nothing
+  Right { id, sessionID, role, time, modelID, providerID, cost, tokens, mode }
 
 decodeMessageTime :: Json -> Either JsonDecodeError MessageTime
 decodeMessageTime json = do
