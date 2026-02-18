@@ -589,28 +589,32 @@ body {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 14px 18px;
-  margin-bottom: 4px;
+  margin-bottom: 8px;
   font-size: 14px;
   line-height: 1.65;
 }
 
 .msg-user + .msg-assistant,
 .msg-assistant + .msg-user {
-  margin-top: 24px;
+  margin-top: 32px;
 }
 
 /* Assistant message — clean, no box */
 .msg-assistant {
-  padding: 4px 0;
+  padding: 8px 0;
+}
+
+.msg-assistant > :empty {
+  display: none;
 }
 
 .msg-assistant > * + * {
-  margin-top: 8px;
+  margin-top: 14px;
 }
 
 .msg-assistant > .part-text + .part-text,
 .msg-assistant > .badge-group + .badge-group {
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
 .msg-assistant + .msg-assistant {
@@ -622,7 +626,7 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 14px;
 }
 
 .msg-model {
@@ -867,7 +871,7 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 0;
+  padding: 6px 0;
   font-family: var(--font-mono);
   font-size: 12px;
 }
@@ -924,7 +928,6 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 6px 0;
 }
 
 /* Expand chevron icon */
@@ -954,7 +957,6 @@ details[open] > summary .expand-chevron {
 
 /* Read file block — expandable */
 .tool-read {
-  margin: 4px 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
@@ -1014,7 +1016,6 @@ details[open] > summary .expand-chevron {
 
 /* Code diff block — for edit/write */
 .tool-diff {
-  margin: 6px 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
@@ -1110,7 +1111,6 @@ details[open] > summary .expand-chevron {
 
 /* Terminal block — for bash */
 .tool-terminal {
-  margin: 6px 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
@@ -1219,7 +1219,6 @@ details[open] > summary .expand-chevron {
 
 /* Todo checklist — for todowrite */
 .tool-todos {
-  margin: 6px 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
@@ -1231,7 +1230,18 @@ details[open] > summary .expand-chevron {
   gap: 8px;
   padding: 8px 12px;
   background: var(--bg-surface);
+  font-family: var(--font-mono);
   font-size: 12px;
+}
+
+.tool-todos-icon {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.tool-todos-icon .icon-sm {
+  filter: invert(1) brightness(0.6);
 }
 
 .tool-todos-label {
@@ -1252,17 +1262,24 @@ details[open] > summary .expand-chevron {
 
 .todo-item {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
-  padding: 3px 0;
+  padding: 4px 0;
   font-size: 13px;
 }
 
 .todo-icon {
   flex-shrink: 0;
   width: 16px;
-  text-align: center;
-  font-size: 12px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.todo-icon .icon-sm {
+  width: 13px;
+  height: 13px;
 }
 
 .todo-content {
@@ -1270,8 +1287,8 @@ details[open] > summary .expand-chevron {
   min-width: 0;
 }
 
-.todo-completed .todo-icon {
-  color: #22c55e;
+.todo-completed .todo-icon .icon-sm {
+  filter: brightness(0) saturate(100%) invert(67%) sepia(63%) saturate(450%) hue-rotate(93deg) brightness(95%) contrast(92%);
 }
 
 .todo-completed .todo-content {
@@ -1279,24 +1296,24 @@ details[open] > summary .expand-chevron {
   text-decoration: line-through;
 }
 
-.todo-in_progress .todo-icon {
-  color: var(--accent);
+.todo-in_progress .todo-icon .icon-sm {
+  filter: invert(1) brightness(1);
 }
 
 .todo-in_progress .todo-content {
   color: var(--fg);
 }
 
-.todo-pending .todo-icon {
-  color: var(--fg-dim);
+.todo-pending .todo-icon .icon-sm {
+  filter: invert(1) brightness(0.35);
 }
 
 .todo-pending .todo-content {
   color: var(--fg-secondary);
 }
 
-.todo-cancelled .todo-icon {
-  color: var(--fg-dim);
+.todo-cancelled .todo-icon .icon-sm {
+  filter: invert(1) brightness(0.35);
 }
 
 .todo-cancelled .todo-content {
@@ -1333,7 +1350,6 @@ details[open] > summary .expand-chevron {
   align-items: center;
   gap: 6px;
   padding: 3px 10px;
-  margin: 2px 0;
   font-size: 12px;
   color: var(--warning);
 }
@@ -1344,7 +1360,6 @@ details[open] > summary .expand-chevron {
 
 /* Subtask block — for task/sub-agent */
 .tool-subtask {
-  margin: 6px 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
@@ -1370,7 +1385,6 @@ details[open] > summary .expand-chevron {
 
 /* Search results — for grep/glob/codesearch */
 .tool-search {
-  margin: 4px 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
@@ -3912,7 +3926,6 @@ pre:hover .copy-btn,
 
 /* Task tool with inline child activity */
 .tool-task {
-  margin: 6px 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;

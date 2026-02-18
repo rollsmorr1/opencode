@@ -176,6 +176,7 @@ renderTool ctx r = case r.tool of
   "find" -> renderSearch r
   "codesearch" -> renderSearch r
   "task" -> renderTask ctx r
+  "question" -> renderQuestion r
   _ -> renderDefault r
 
 -- File badge pill for read/glob/list
@@ -350,7 +351,7 @@ renderTodos r =
   in if Array.null items then renderDefault r
      else HH.div [ HP.class_ (H.ClassName "tool-todos") ]
        [ HH.div [ HP.class_ (H.ClassName "tool-todos-header") ]
-           [ HH.span [ HP.classes [ H.ClassName "tool-dot-sm", H.ClassName (stateClass r.state) ] ] []
+           [ HH.span [ HP.class_ (H.ClassName "tool-todos-icon") ] [ Icon.iconSm "list-checks" ]
            , HH.span [ HP.class_ (H.ClassName "tool-todos-label") ] [ HH.text "Plan" ]
            , HH.span [ HP.class_ (H.ClassName "tool-todos-count") ]
                [ HH.text (show done <> "/" <> show total) ]
@@ -363,11 +364,11 @@ renderTodoItem :: forall w i. { content :: String, status :: String } -> HH.HTML
 renderTodoItem item =
   HH.div [ HP.classes [ H.ClassName "todo-item", H.ClassName ("todo-" <> item.status) ] ]
     [ HH.span [ HP.class_ (H.ClassName "todo-icon") ]
-        [ HH.text (case item.status of
-            "completed" -> "✓"
-            "in_progress" -> "→"
-            "cancelled" -> "✕"
-            _ -> "○")
+        [ Icon.iconSm (case item.status of
+            "completed" -> "check"
+            "in_progress" -> "arrow-right"
+            "cancelled" -> "x"
+            _ -> "circle")
         ]
     , HH.span [ HP.class_ (H.ClassName "todo-content") ] [ HH.text item.content ]
     ]
@@ -397,6 +398,75 @@ parseTodos = case _ of
               Left _ -> "pending"
             Nothing -> "pending"
       in if content == "" then Nothing else Just { content, status }
+
+-- Question tool with answers
+renderQuestion :: forall w i. ToolRecord -> HH.HTML w i
+renderQuestion r =
+  let questions = parseQuestions r.input
+      answers = parseAnswers r.metadata
+      total = Array.length questions
+      answered = Array.length answers > 0
+  in if Array.null questions then renderDefault r
+     else HH.div [ HP.class_ (H.ClassName "tool-question") ]
+       [ HH.div [ HP.class_ (H.ClassName "tool-question-header") ]
+           [ HH.span [ HP.classes [ H.ClassName "tool-dot-sm", H.ClassName (stateClass r.state) ] ] []
+           , HH.span [ HP.class_ (H.ClassName "tool-question-label") ] [ HH.text "Questions" ]
+           , HH.span [ HP.class_ (H.ClassName "tool-question-count") ]
+               [ HH.text (if answered then show total <> " answered" else show total <> " pending") ]
+           ]
+       , HH.div [ HP.class_ (H.ClassName "tool-question-list") ]
+           (Array.mapWithIndex (renderQuestionItem answers) questions)
+       ]
+
+renderQuestionItem :: forall w i. Array (Array String) -> Int -> { question :: String, header :: String } -> HH.HTML w i
+renderQuestionItem answers idx item =
+  let answer = fromMaybe [] (Array.index answers idx)
+      answerText = if Array.null answer then "—" else String.joinWith ", " answer
+  in HH.div [ HP.class_ (H.ClassName "question-item") ]
+       [ HH.div [ HP.class_ (H.ClassName "question-text") ] [ HH.text item.question ]
+       , HH.div [ HP.class_ (H.ClassName "answer-text") ] [ HH.text answerText ]
+       ]
+
+parseQuestions :: Json -> Array { question :: String, header :: String }
+parseQuestions input = case toObject input of
+  Nothing -> []
+  Just obj -> case Object.lookup "questions" obj of
+    Nothing -> []
+    Just questionsJ -> case (decodeJson questionsJ :: Either JsonDecodeError (Array Json)) of
+      Right items -> Array.mapMaybe decodeQuestionItem items
+      Left _ -> []
+  where
+  decodeQuestionItem j = case toObject j of
+    Nothing -> Nothing
+    Just obj ->
+      let question = case Object.lookup "question" obj of
+            Just q -> case decodeString q of
+              Right s -> s
+              Left _ -> ""
+            Nothing -> ""
+          header = case Object.lookup "header" obj of
+            Just h -> case decodeString h of
+              Right s -> s
+              Left _ -> ""
+            Nothing -> ""
+      in if question == "" then Nothing else Just { question, header }
+
+parseAnswers :: Maybe Json -> Array (Array String)
+parseAnswers = case _ of
+  Nothing -> []
+  Just j -> case toObject j of
+    Nothing -> []
+    Just obj -> case Object.lookup "answers" obj of
+      Nothing -> []
+      Just answersJ -> case (decodeJson answersJ :: Either JsonDecodeError (Array Json)) of
+        Right items -> map decodeAnswerArray items
+        Left _ -> []
+  where
+  decodeAnswerArray j = case (decodeJson j :: Either JsonDecodeError (Array Json)) of
+    Right arr -> Array.mapMaybe (\s -> case decodeString s of
+      Right v -> Just v
+      Left _ -> Nothing) arr
+    Left _ -> []
 
 -- Expandable search results for grep/glob/codesearch
 renderSearch :: forall w i. ToolRecord -> HH.HTML w i
@@ -445,7 +515,7 @@ renderTask ctx r =
       isWorking = childStatus /= "idle"
       statusLabel = if isWorking then "working" else if r.state == Completed then "done" else stateLabel r.state
       statusClass = if isWorking then "running" else stateClass r.state
-  in HH.details [ HP.class_ (H.ClassName "tool-task") ]
+  in HH.details [ HP.class_ (H.ClassName "tool-task"), HP.attr (H.AttrName "open") "" ]
       [ HH.summary [ HP.class_ (H.ClassName "tool-task-header") ]
           [ chevron
           , HH.span [ HP.class_ (H.ClassName "tool-task-label") ] [ HH.text "task" ]
