@@ -158,7 +158,7 @@ replyPermission :: Config -> String -> String -> Aff (Either ApiError Unit)
 replyPermission cfg id reply =
   request cfg POST ("/permission/" <> id <> "/reply") (Just $ RequestBody.json $ encodeJson { reply })
 
-replyQuestion :: Config -> String -> Array { answer :: String } -> Aff (Either ApiError Unit)
+replyQuestion :: Config -> String -> Array (Array String) -> Aff (Either ApiError Unit)
 replyQuestion cfg id answers =
   request cfg POST ("/question/" <> id <> "/reply") (Just $ RequestBody.json $ encodeJson { answers })
 

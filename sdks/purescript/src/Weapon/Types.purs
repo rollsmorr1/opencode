@@ -8,6 +8,7 @@ import Prelude
 import Data.Argonaut (class DecodeJson, class EncodeJson, Json, JsonDecodeError(..), decodeJson, encodeJson, jsonParser, printJsonDecodeError, stringify)
 import Data.Argonaut.Core (toObject)
 import Data.Argonaut.Decode.Decoders (decodeString, decodeNumber, decodeArray, decodeBoolean, decodeMaybe)
+import Data.Array as Array
 import Data.Either (Either(..), note)
 import Data.Maybe (Maybe(..))
 import Data.Newtype (class Newtype)
@@ -143,6 +144,8 @@ data Part
       , state :: ToolState
       , input :: Json
       , output :: Maybe Json
+      , metadata :: Maybe Json
+      , time :: Maybe Json
       }
   | ReasoningPart { text :: String }
   | FilePart { path :: String, content :: Maybe String }
@@ -151,12 +154,15 @@ data Part
   | PatchPart { files :: Array String, hash :: Maybe String }
   | SnapshotPart { snapshot :: Maybe String }
   | AgentPart { agent :: Maybe String }
+  | SubtaskPart { description :: String, agent :: String, prompt :: String }
+  | RetryPart { attempt :: Int }
+  | CompactionPart { auto :: Boolean }
   | ImagePart { image :: String }
   | UnknownPart { partType :: String, raw :: Json }
 
 instance EncodeJson Part where
   encodeJson (TextPart r) = encodeJson { type: "text", text: r.text }
-  encodeJson (ToolPart r) = encodeJson { type: "tool", id: r.id, tool: r.tool, state: r.state, input: r.input, output: r.output }
+  encodeJson (ToolPart r) = encodeJson { type: "tool", id: r.id, tool: r.tool, state: r.state, input: r.input, output: r.output, metadata: r.metadata, time: r.time }
   encodeJson (ReasoningPart r) = encodeJson { type: "reasoning", text: r.text }
   encodeJson (FilePart r) = encodeJson { type: "file", path: r.path, content: r.content }
   encodeJson (StepStartPart r) = encodeJson { type: "step-start", snapshot: r.snapshot }
@@ -164,6 +170,9 @@ instance EncodeJson Part where
   encodeJson (PatchPart r) = encodeJson { type: "patch", files: r.files, hash: r.hash }
   encodeJson (SnapshotPart r) = encodeJson { type: "snapshot", snapshot: r.snapshot }
   encodeJson (AgentPart r) = encodeJson { type: "agent", agent: r.agent }
+  encodeJson (SubtaskPart r) = encodeJson { type: "subtask", description: r.description, agent: r.agent, prompt: r.prompt }
+  encodeJson (RetryPart r) = encodeJson { type: "retry", attempt: r.attempt }
+  encodeJson (CompactionPart r) = encodeJson { type: "compaction", auto: r.auto }
   encodeJson (ImagePart r) = encodeJson { type: "image", image: r.image }
   encodeJson (UnknownPart r) = r.raw
 
@@ -196,7 +205,11 @@ instance DecodeJson Part where
         let output = case Object.lookup "output" stateObj of
               Just o -> Just o
               Nothing -> Object.lookup "output" obj
-        Right (ToolPart { id, tool, state, input, output })
+        let metadata = case Object.lookup "metadata" stateObj of
+              Just m -> Just m
+              Nothing -> Object.lookup "metadata" obj
+        let time = Object.lookup "time" stateObj
+        Right (ToolPart { id, tool, state, input, output, metadata, time })
       "reasoning" -> do
         textJson <- note (AtKey "text" MissingValue) (Object.lookup "text" obj)
         text <- decodeString textJson
@@ -255,6 +268,37 @@ instance DecodeJson Part where
                 Left _ -> Nothing
               Nothing -> Nothing
         Right (AgentPart { agent })
+      "retry" -> do
+        let attempt = case Object.lookup "attempt" obj of
+              Just a -> case decodeInt a of
+                Right n -> n
+                Left _ -> 0
+              Nothing -> 0
+        Right (RetryPart { attempt })
+      "compaction" -> do
+        let auto = case Object.lookup "auto" obj of
+              Just a -> case decodeBoolean a of
+                Right b -> b
+                Left _ -> false
+              Nothing -> false
+        Right (CompactionPart { auto })
+      "subtask" -> do
+        let description = case Object.lookup "description" obj of
+              Just d -> case decodeString d of
+                Right s -> s
+                Left _ -> ""
+              Nothing -> ""
+        let agent = case Object.lookup "agent" obj of
+              Just a -> case decodeString a of
+                Right s -> s
+                Left _ -> ""
+              Nothing -> ""
+        let prompt = case Object.lookup "prompt" obj of
+              Just p -> case decodeString p of
+                Right s -> s
+                Left _ -> ""
+              Nothing -> ""
+        Right (SubtaskPart { description, agent, prompt })
       "image" -> do
         imageJson <- note (AtKey "image" MissingValue) (Object.lookup "image" obj)
         image <- decodeString imageJson
@@ -448,9 +492,8 @@ decodeEventByType eventType props propsJson = case eventType of
   "permission.asked" -> do
     sidJson <- note (AtKey "sessionID" MissingValue) (Object.lookup "sessionID" props)
     sessionID <- SessionId <$> decodeString sidJson
-    permsJson <- note (AtKey "permissions" MissingValue) (Object.lookup "permissions" props)
-    permissions <- decodeArray decodePermissionRequest permsJson
-    Right (PermissionAsked { sessionID, permissions })
+    perm <- decodePermissionRequest propsJson
+    Right (PermissionAsked { sessionID, permissions: [perm] })
   
   "permission.replied" -> do
     sidJson <- note (AtKey "sessionID" MissingValue) (Object.lookup "sessionID" props)
@@ -460,9 +503,14 @@ decodeEventByType eventType props propsJson = case eventType of
   "question.asked" -> do
     sidJson <- note (AtKey "sessionID" MissingValue) (Object.lookup "sessionID" props)
     sessionID <- SessionId <$> decodeString sidJson
-    qJson <- note (AtKey "question" MissingValue) (Object.lookup "question" props)
-    question <- decodeQuestion qJson
-    Right (QuestionAsked { sessionID, question })
+    idJson <- note (AtKey "id" MissingValue) (Object.lookup "id" props)
+    requestId <- decodeString idJson
+    questionsJson <- note (AtKey "questions" MissingValue) (Object.lookup "questions" props)
+    infos <- decodeArray decodeQuestionInfo questionsJson
+    let first = case Array.head infos of
+          Just qi -> qi
+          Nothing -> { question: "", options: [] }
+    Right (QuestionAsked { sessionID, question: { id: requestId, question: first.question, options: first.options } })
   
   "question.replied" -> do
     sidJson <- note (AtKey "sessionID" MissingValue) (Object.lookup "sessionID" props)
@@ -567,11 +615,20 @@ decodePermissionRequest json = do
   obj <- note (TypeMismatch "Object") (toObject json)
   idJson <- note (AtKey "id" MissingValue) (Object.lookup "id" obj)
   id <- decodeString idJson
-  toolJson <- note (AtKey "tool" MissingValue) (Object.lookup "tool" obj)
-  tool <- decodeString toolJson
-  let input = case Object.lookup "input" obj of
+  let tool = case Object.lookup "permission" obj of
+        Just t -> case decodeString t of
+          Right s -> s
+          Left _ -> ""
+        Nothing -> case Object.lookup "tool" obj of
+          Just t -> case decodeString t of
+            Right s -> s
+            Left _ -> ""
+          Nothing -> ""
+  let input = case Object.lookup "metadata" obj of
         Just i -> i
-        Nothing -> encodeJson {}
+        Nothing -> case Object.lookup "input" obj of
+          Just i -> i
+          Nothing -> encodeJson {}
   Right { id, tool, input }
 
 type Question =
@@ -595,6 +652,15 @@ decodeQuestion json = do
   optsJson <- note (AtKey "options" MissingValue) (Object.lookup "options" obj)
   options <- decodeArray decodeQuestionOption optsJson
   Right { id, question, options }
+
+decodeQuestionInfo :: Json -> Either JsonDecodeError { question :: String, options :: Array QuestionOption }
+decodeQuestionInfo json = do
+  obj <- note (TypeMismatch "Object") (toObject json)
+  qJson <- note (AtKey "question" MissingValue) (Object.lookup "question" obj)
+  question <- decodeString qJson
+  optsJson <- note (AtKey "options" MissingValue) (Object.lookup "options" obj)
+  options <- decodeArray decodeQuestionOption optsJson
+  Right { question, options }
 
 decodeQuestionOption :: Json -> Either JsonDecodeError QuestionOption
 decodeQuestionOption json = do
