@@ -270,7 +270,7 @@ renderAttachment img =
         , HE.onClick \_ -> RemoveImage img.id
         , HP.attr (HH.AttrName "aria-label") "Remove image"
         ]
-        [ Icon.iconSm "close" ]
+        [ Icon.iconSm "x" ]
     ]
 
 handleAction :: forall m. MonadAff m => Action -> H.HalogenM State Action () Output m Unit
