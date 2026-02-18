@@ -1628,19 +1628,17 @@ details[open] > summary .expand-chevron {
   height: 20px;
   border-radius: 50%;
   border: 1px solid var(--gray-6);
-  background: var(--gray-3);
+  background: var(--gray-4);
   color: var(--fg);
   cursor: pointer;
-  display: flex;
+  display: none;
   align-items: center;
   justify-content: center;
-  opacity: 0;
-  transition: all var(--transition);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
 .attachment-thumb:hover .attachment-remove {
-  opacity: 1;
+  display: flex;
 }
 
 .attachment-remove:hover {
