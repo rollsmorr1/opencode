@@ -27,6 +27,7 @@ type MessageWithParts =
 type Input =
   { messages :: Array MessageWithParts
   , allMessages :: Map.Map MessageId MessageWithParts
+  , sessionIndex :: Map.Map SessionId (Array MessageId)
   , sessionStatus :: Map.Map SessionId String
   , active :: Maybe SessionId
   , status :: String
@@ -35,6 +36,7 @@ type Input =
 type State =
   { messages :: Array MessageWithParts
   , allMessages :: Map.Map MessageId MessageWithParts
+  , sessionIndex :: Map.Map SessionId (Array MessageId)
   , sessionStatus :: Map.Map SessionId String
   , active :: Maybe SessionId
   , status :: String
@@ -59,6 +61,7 @@ component = H.mkComponent
   { initialState: \input ->
       { messages: input.messages
       , allMessages: input.allMessages
+      , sessionIndex: input.sessionIndex
       , sessionStatus: input.sessionStatus
       , active: input.active
       , status: input.status
@@ -78,6 +81,23 @@ data Segment
   = MsgSegment { showHeader :: Boolean, msg :: MessageWithParts }
   | ActivitySegment (Array MessageWithParts)
 
+foreign import buildSegmentsImpl ::
+  Array MessageWithParts ->
+  (MessageWithParts -> Boolean) ->
+  (MessageWithParts -> Role) ->
+  (Role -> Role -> Boolean) ->
+  (Boolean -> MessageWithParts -> Segment) ->
+  (Array MessageWithParts -> Segment) ->
+  Array Segment
+
+foreign import computeVisible ::
+  (Int -> Number) ->
+  Int ->
+  Number ->
+  Number ->
+  Int ->
+  { start :: Int, end :: Int, topH :: Number, bottomH :: Number }
+
 render :: forall m. State -> H.ComponentHTML Action () m
 render state = case state.active of
   Nothing ->
@@ -86,21 +106,21 @@ render state = case state.active of
           [ HH.text "No session selected" ]
       ]
   Just _ ->
-    let ctx = { allMessages: state.allMessages, sessionStatus: state.sessionStatus }
+    let ctx = { allMessages: state.allMessages, sessionIndex: state.sessionIndex, sessionStatus: state.sessionStatus }
         segments = buildSegments state.messages
         total = Array.length segments
-        range = visibleRange state total
-        topH = cumHeight state.heights 0 range.start
-        bottomH = cumHeight state.heights range.end total
-        visible = Array.slice range.start (min (range.end + 1) total) segments
+        vr = computeVisible
+          (\i -> fromMaybe estimatedH (Map.lookup i state.heights))
+          total state.scrollTop state.viewportHeight overscanN
+        visible = Array.slice vr.start (min (vr.end + 1) total) segments
     in HH.div [ HP.class_ (H.ClassName "messages") ]
         ([ busy ]
-         <> [ HH.div [ HP.attr (H.AttrName "style") ("height:" <> show topH <> "px") ] [] ]
+         <> [ HH.div [ HP.attr (H.AttrName "style") ("height:" <> show vr.topH <> "px") ] [] ]
          <> Array.mapWithIndex (\i seg ->
-              HH.div [ HP.attr (H.AttrName "data-virt-idx") (show (range.start + i)) ]
+              HH.div [ HP.attr (H.AttrName "data-virt-idx") (show (vr.start + i)) ]
                 [ renderSegment ctx seg ]
             ) visible
-         <> [ HH.div [ HP.attr (H.AttrName "style") ("height:" <> show bottomH <> "px") ] [] ]
+         <> [ HH.div [ HP.attr (H.AttrName "style") ("height:" <> show vr.bottomH <> "px") ] [] ]
          <> activity)
   where
   busy = if state.status /= "idle"
@@ -113,34 +133,6 @@ render state = case state.active of
         , HH.text (getActivityMessage state.messages)
         ] ]
     else []
-
--- Cumulative height of items [from..to)
-cumHeight :: Map.Map Int Number -> Int -> Int -> Number
-cumHeight heights from to = go from 0.0
-  where
-  go i acc
-    | i >= to = acc
-    | otherwise = go (i + 1) (acc + fromMaybe estimatedH (Map.lookup i heights))
-
--- Determine which items are visible given scroll position
-visibleRange :: State -> Int -> { start :: Int, end :: Int }
-visibleRange _ 0 = { start: 0, end: 0 }
-visibleRange state total =
-  let h i = fromMaybe estimatedH (Map.lookup i state.heights)
-      findStart i offset
-        | i >= total = max 0 (total - 1)
-        | offset + h i > state.scrollTop = i
-        | otherwise = findStart (i + 1) (offset + h i)
-      rawStart = findStart 0 0.0
-      startOffset = cumHeight state.heights 0 rawStart
-      findEnd i offset
-        | i >= total = total - 1
-        | offset >= state.scrollTop + state.viewportHeight = max 0 (i - 1)
-        | otherwise = findEnd (i + 1) (offset + h i)
-      rawEnd = findEnd rawStart startOffset
-      start = max 0 (rawStart - overscanN)
-      end = min (total - 1) (rawEnd + overscanN)
-  in { start, end: max start end }
 
 getActivityMessage :: Array MessageWithParts -> String
 getActivityMessage messages =
@@ -178,23 +170,13 @@ toolActivityMessage = case _ of
   _ -> "Working..."
 
 buildSegments :: Array MessageWithParts -> Array Segment
-buildSegments msgs = go msgs Nothing []
-  where
-  go arr prevRole acc = case Array.uncons arr of
-    Nothing -> acc
-    Just { head, tail }
-      | hasVisibleContent head ->
-          let sameRole = prevRole == Just head.info.role
-          in go tail (Just head.info.role) (acc <> [ MsgSegment { showHeader: not sameRole, msg: head } ])
-      | otherwise ->
-          let span = Array.takeWhile (\m -> not (hasVisibleContent m)) arr
-              rest = Array.drop (Array.length span) arr
-              lastRole = case Array.last span of
-                Just m -> Just m.info.role
-                Nothing -> prevRole
-          in if Array.null rest
-              then go rest prevRole (acc <> map (\m -> MsgSegment { showHeader: false, msg: m }) span)
-              else go rest lastRole (acc <> [ ActivitySegment span ])
+buildSegments msgs = buildSegmentsImpl
+  msgs
+  hasVisibleContent
+  (_.info.role)
+  (\a b -> a == b)
+  (\same msg -> MsgSegment { showHeader: not same, msg })
+  ActivitySegment
 
 hasVisibleContent :: MessageWithParts -> Boolean
 hasVisibleContent msg =
@@ -249,12 +231,18 @@ handleAction = case _ of
   Receive input -> do
     state <- H.get
     let sessionChanged = state.active /= input.active
-    when sessionChanged $ liftEffect VS.clearHeights
+        gotNewContent = Array.length input.messages > Array.length state.messages
+    when sessionChanged do
+      liftEffect VS.clearHeights
+      liftEffect VS.scrollToBottom
     H.modify_ \s -> s
       { messages = input.messages
       , allMessages = input.allMessages
+      , sessionIndex = input.sessionIndex
       , sessionStatus = input.sessionStatus
       , active = input.active
       , status = input.status
       , heights = if sessionChanged then Map.empty else s.heights
       }
+    when (gotNewContent && input.status /= "idle") $
+      liftEffect VS.scrollToBottom

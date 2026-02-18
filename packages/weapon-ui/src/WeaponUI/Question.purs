@@ -9,6 +9,7 @@ import Halogen.HTML as HH
 import Halogen.HTML.Events as HE
 import Halogen.HTML.Properties as HP
 import Weapon.Types (Question, QuestionOption)
+import WeaponUI.Icon as Icon
 
 type Input = Array Question
 
@@ -38,37 +39,41 @@ component = H.mkComponent
   }
 
 render :: forall m. State -> H.ComponentHTML Action () m
-render state = case Array.head state.questions of
-  Nothing -> HH.text ""
-  Just q ->
-    HH.div [ HP.class_ (H.ClassName "dialog-overlay") ]
-      [ HH.div [ HP.class_ (H.ClassName "dialog-content") ]
-          [ HH.div [ HP.class_ (H.ClassName "dialog-title") ]
-              [ HH.text "Question" ]
-          , HH.div [ HP.class_ (H.ClassName "dialog-body") ]
-              [ HH.div [ HP.class_ (H.ClassName "question-text") ] [ HH.text q.question ]
-              , HH.div [ HP.class_ (H.ClassName "question-options") ]
-                  (Array.mapWithIndex (\i opt -> renderOption q.id i opt) q.options)
-              ]
-          , HH.div [ HP.class_ (H.ClassName "dialog-actions") ]
-              [ HH.button
-                  [ HP.classes [ H.ClassName "btn", H.ClassName "btn-accent" ]
-                  , HE.onClick \_ -> ClickSubmit q.id
-                  ]
-                  [ HH.text "Submit" ]
-              , HH.button
-                  [ HP.classes [ H.ClassName "btn", H.ClassName "btn-error" ]
-                  , HE.onClick \_ -> ClickReject q.id
-                  ]
-                  [ HH.text "Skip" ]
-              ]
-          ]
-      ]
+render state =
+  HH.div [ HP.class_ (H.ClassName "inline-questions") ]
+    (Array.mapMaybe (\q -> Just (renderQuestion state q)) state.questions)
 
-renderOption :: forall m. String -> Int -> QuestionOption -> H.ComponentHTML Action () m
-renderOption qid idx opt =
-  HH.button
-    [ HP.class_ (H.ClassName "question-option")
+renderQuestion :: forall m. State -> Question -> H.ComponentHTML Action () m
+renderQuestion state q =
+  HH.div [ HP.class_ (H.ClassName "inline-question") ]
+    [ HH.div [ HP.class_ (H.ClassName "inline-question-header") ]
+        [ HH.span [ HP.class_ (H.ClassName "inline-question-icon") ] [ Icon.iconSm "info" ]
+        , HH.span [ HP.class_ (H.ClassName "inline-question-title") ] [ HH.text "Question" ]
+        ]
+    , HH.div [ HP.class_ (H.ClassName "inline-question-body") ]
+        [ HH.div [ HP.class_ (H.ClassName "inline-question-text") ] [ HH.text q.question ]
+        , HH.div [ HP.class_ (H.ClassName "inline-question-options") ]
+            (Array.mapWithIndex (\i opt -> renderOption state q.id i opt) q.options)
+        ]
+    , HH.div [ HP.class_ (H.ClassName "inline-question-actions") ]
+        [ HH.button
+            [ HP.classes [ H.ClassName "inline-action-btn", H.ClassName "action-allow" ]
+            , HE.onClick \_ -> ClickSubmit q.id
+            ]
+            [ HH.text "Submit" ]
+        , HH.button
+            [ HP.classes [ H.ClassName "inline-action-btn", H.ClassName "action-deny" ]
+            , HE.onClick \_ -> ClickReject q.id
+            ]
+            [ HH.text "Skip" ]
+        ]
+    ]
+
+renderOption :: forall m. State -> String -> Int -> QuestionOption -> H.ComponentHTML Action () m
+renderOption state qid idx opt =
+  let active = Array.elem opt.label state.selected
+  in HH.button
+    [ HP.classes (map H.ClassName $ ["inline-question-option"] <> if active then ["selected"] else [])
     , HE.onClick \_ -> SelectOption qid opt.label
     ]
     [ HH.span [ HP.class_ (H.ClassName "option-key") ] [ HH.text (show (idx + 1)) ]

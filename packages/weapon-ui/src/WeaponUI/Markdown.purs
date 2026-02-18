@@ -12,6 +12,8 @@ import Unsafe.Coerce (unsafeCoerce)
 foreign import parseMarkdown :: String -> String
 foreign import updateStreamElement :: String -> String -> Effect Unit
 foreign import getStreamCache :: String -> Effect String
+foreign import clearStreamBuffer :: Effect Unit
+foreign import flushStreamSync :: Effect Unit
 
 -- Create an innerHTML property
 innerHTML :: forall r i. String -> HH.IProp r i
@@ -29,8 +31,6 @@ renderMarkdown text =
     ]
     []
 
--- Render a streaming markdown element identified by partId
--- Halogen renders an empty shell; the RAF loop in Markdown.js handles content
 renderStreamingMarkdown :: forall w i. String -> String -> HH.HTML w i
 renderStreamingMarkdown partId _ =
   HH.div

@@ -1,17 +1,27 @@
 var _heights = {}
 var _cleanup = null
+var _pinned = true
+var _container = null
+var BOTTOM_THRESHOLD = 80
 
 export const initVirtualScroll = function (onScroll) {
   return function () {
     if (_cleanup) _cleanup()
     _heights = {}
+    _pinned = true
 
     var container = null
     var raf = null
     var resizeObs = null
     var mutationObs = null
     var itemResizeObs = null
+    var mutationDebounce = null
     var disposed = false
+
+    function isNearBottom() {
+      if (!container) return true
+      return container.scrollHeight - container.scrollTop - container.clientHeight < BOTTOM_THRESHOLD
+    }
 
     function measureAll() {
       if (!container || disposed) return
@@ -44,21 +54,62 @@ export const initVirtualScroll = function (onScroll) {
       })
     }
 
+    function onUserScroll() {
+      _pinned = isNearBottom()
+      notify()
+    }
+
+    function onContentChanged() {
+      observeItems()
+      notify()
+      if (_pinned && container) {
+        requestAnimationFrame(function () {
+          if (container && !disposed) {
+            container.scrollTop = container.scrollHeight
+          }
+        })
+      }
+    }
+
     function attach(el) {
       if (container === el) return
       detach()
       container = el
+      _container = el
+      _pinned = true
 
-      el.addEventListener("scroll", notify, { passive: true })
+      el.addEventListener("scroll", onUserScroll, { passive: true })
 
-      resizeObs = new ResizeObserver(notify)
+      resizeObs = new ResizeObserver(function () {
+        notify()
+        if (_pinned && container) {
+          container.scrollTop = container.scrollHeight
+        }
+      })
       resizeObs.observe(el)
 
-      itemResizeObs = new ResizeObserver(notify)
-
-      mutationObs = new MutationObserver(function () {
-        observeItems()
+      itemResizeObs = new ResizeObserver(function () {
         notify()
+        if (_pinned && container) {
+          container.scrollTop = container.scrollHeight
+        }
+      })
+
+      mutationObs = new MutationObserver(function (mutations) {
+        var dominated = mutations.every(function (m) {
+          return m.type === "characterData" ||
+            (m.type === "childList" && m.target.hasAttribute && m.target.hasAttribute("data-stream-id"))
+        })
+        if (dominated) {
+          if (mutationDebounce) return
+          mutationDebounce = setTimeout(function () {
+            mutationDebounce = null
+            onContentChanged()
+          }, 100)
+        } else {
+          if (mutationDebounce) { clearTimeout(mutationDebounce); mutationDebounce = null }
+          onContentChanged()
+        }
       })
       mutationObs.observe(el, { childList: true, subtree: true, characterData: true })
 
@@ -68,14 +119,17 @@ export const initVirtualScroll = function (onScroll) {
 
     function detach() {
       if (container) {
-        container.removeEventListener("scroll", notify)
+        container.removeEventListener("scroll", onUserScroll)
       }
       if (resizeObs) resizeObs.disconnect()
       if (itemResizeObs) itemResizeObs.disconnect()
       if (mutationObs) mutationObs.disconnect()
       if (raf) cancelAnimationFrame(raf)
+      if (mutationDebounce) clearTimeout(mutationDebounce)
       raf = null
+      mutationDebounce = null
       container = null
+      _container = null
     }
 
     var watcher = new MutationObserver(function () {
@@ -110,4 +164,11 @@ export const getHeights = function () {
 
 export const clearHeights = function () {
   _heights = {}
+}
+
+export const scrollToBottom = function () {
+  if (_container) {
+    _pinned = true
+    _container.scrollTop = _container.scrollHeight
+  }
 }

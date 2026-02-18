@@ -7,17 +7,16 @@ import Data.Argonaut (Json, JsonDecodeError, decodeJson, stringify)
 import Data.Argonaut.Core (toObject)
 import Data.Argonaut.Decode.Decoders (decodeNumber, decodeString)
 import Data.Either (Either(..))
-import Data.Foldable (foldMap)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Number.Format (fixed, toStringWith)
 import Data.String as String
-import Data.Tuple (Tuple(..))
 import Foreign.Object as Object
 import Halogen.HTML as HH
 import Halogen.HTML.Properties as HP
 import Halogen as H
 import Weapon.Types (Message, MessageId, Part(..), SessionId(..), ToolState(..))
+import WeaponUI.Diff as Diff
 import WeaponUI.Icon as Icon
 import WeaponUI.Markdown (renderMarkdown, renderStreamingMarkdown)
 
@@ -43,6 +42,7 @@ type MessageWithParts =
 
 type RenderContext =
   { allMessages :: Map.Map MessageId MessageWithParts
+  , sessionIndex :: Map.Map SessionId (Array MessageId)
   , sessionStatus :: Map.Map SessionId String
   }
 
@@ -50,7 +50,7 @@ render :: forall w i. Part -> HH.HTML w i
 render = renderWithId ""
 
 renderWithId :: forall w i. String -> Part -> HH.HTML w i
-renderWithId = renderWithContext { allMessages: Map.empty, sessionStatus: Map.empty }
+renderWithId = renderWithContext { allMessages: Map.empty, sessionIndex: Map.empty, sessionStatus: Map.empty }
 
 renderWithContext :: forall w i. RenderContext -> String -> Part -> HH.HTML w i
 renderWithContext ctx partId = case _ of
@@ -250,17 +250,14 @@ stripLineNumbers text =
     (map String.singleton (String.toCodePointArray s)))
 
 
--- Code diff block for edit/multiedit
 renderDiff :: forall w i. ToolRecord -> HH.HTML w i
 renderDiff r =
   let path = str "filePath" r.input
       old = str "oldString" r.input
       new = str "newString" r.input
-      -- Always keep diff expanded for smooth UX
-      isOpen = true
-      entries = diffLines old new
+      entries = Diff.diffArrays (String.split (String.Pattern "\n") old) (String.split (String.Pattern "\n") new)
   in HH.details
-      ([ HP.class_ (H.ClassName "tool-diff") ] <> if isOpen then [ HP.attr (H.AttrName "open") "" ] else [])
+      [ HP.class_ (H.ClassName "tool-diff"), HP.attr (H.AttrName "open") "" ]
       [ HH.summary [ HP.class_ (H.ClassName "tool-diff-header") ]
           [ chevron
           , HH.span [ HP.classes [ H.ClassName "tool-dot-sm", H.ClassName (stateClass r.state) ] ] []
@@ -271,7 +268,7 @@ renderDiff r =
           (map renderDiffEntry entries)
       ]
 
-renderDiffEntry :: forall w i. { tag :: String, text :: String } -> HH.HTML w i
+renderDiffEntry :: forall w i. Diff.DiffEntry -> HH.HTML w i
 renderDiffEntry entry =
   HH.div [ HP.class_ (H.ClassName ("diff-line diff-line-" <> entry.tag)) ]
     [ HH.span [ HP.class_ (H.ClassName "diff-sign") ]
@@ -283,34 +280,6 @@ renderDiffEntry entry =
     , HH.span [ HP.class_ (H.ClassName "diff-text") ]
         [ HH.text (if entry.text == "" then " " else entry.text) ]
     ]
-
-diffLines :: String -> String -> Array { tag :: String, text :: String }
-diffLines old new =
-  let oldArr = String.split (String.Pattern "\n") old
-      newArr = String.split (String.Pattern "\n") new
-      pLen = prefixLen oldArr newArr 0
-      oldRest = Array.drop pLen oldArr
-      newRest = Array.drop pLen newArr
-      sLen = suffixLen oldRest newRest 0
-      prefix = Array.take pLen oldArr
-      oldMid = Array.take (Array.length oldRest - sLen) oldRest
-      newMid = Array.take (Array.length newRest - sLen) newRest
-      suffix = Array.drop (Array.length oldRest - sLen) oldRest
-  in map (\l -> { tag: "context", text: l }) prefix
-     <> map (\l -> { tag: "removed", text: l }) oldMid
-     <> map (\l -> { tag: "added", text: l }) newMid
-     <> map (\l -> { tag: "context", text: l }) suffix
-  where
-  prefixLen a b i = case Array.index a i, Array.index b i of
-    Just x, Just y | x == y -> prefixLen a b (i + 1)
-    _, _ -> i
-  suffixLen a b i =
-    let ai = Array.length a - 1 - i
-        bi = Array.length b - 1 - i
-    in if ai < 0 || bi < 0 then i
-       else case Array.index a ai, Array.index b bi of
-         Just x, Just y | x == y -> suffixLen a b (i + 1)
-         _, _ -> i
 
 -- Write file block
 renderWrite :: forall w i. ToolRecord -> HH.HTML w i
@@ -327,7 +296,12 @@ renderWrite r =
           ]
       , if content /= ""
           then HH.div [ HP.class_ (H.ClassName "tool-diff-body") ]
-            [ HH.div [ HP.class_ (H.ClassName "diff-added") ] [ HH.text (String.take 500 content <> if String.length content > 500 then "\n..." else "") ] ]
+            [ HH.div [ HP.class_ (H.ClassName "diff-line diff-line-added") ]
+                [ HH.span [ HP.class_ (H.ClassName "diff-sign") ] [ HH.text "+" ]
+                , HH.span [ HP.class_ (H.ClassName "diff-text") ]
+                    [ HH.text (String.take 500 content <> if String.length content > 500 then "\n..." else "") ]
+                ]
+            ]
           else HH.text ""
       ]
 
@@ -341,13 +315,11 @@ renderTerminal r =
         Nothing -> ""
       exit = metaStr "exit" r.metadata
       duration = formatDuration r.time
-      -- Always keep terminal expanded for smooth UX
-      isOpen = true
       status = case r.state of
         Completed | exit /= "" && exit /= "0" -> "Exit " <> exit
         _ -> terminalStatus r.state
   in HH.details
-      ([ HP.class_ (H.ClassName "tool-terminal") ] <> if isOpen then [ HP.attr (H.AttrName "open") "" ] else [])
+      [ HP.class_ (H.ClassName "tool-terminal"), HP.attr (H.AttrName "open") "" ]
       [ HH.summary [ HP.class_ (H.ClassName "tool-terminal-header") ]
           [ chevron
           , HH.span [ HP.class_ (H.ClassName "tool-terminal-prompt") ] [ HH.text "$ " ]
@@ -359,6 +331,10 @@ renderTerminal r =
           , HH.span [ HP.classes [ H.ClassName "tool-terminal-status", H.ClassName (stateClass r.state) ] ]
               [ HH.text status ]
           ]
+      , if desc /= "" && desc /= cmd && cmd /= ""
+          then HH.div [ HP.class_ (H.ClassName "tool-terminal-cmd-full") ]
+            [ HH.code_ [ HH.text cmd ] ]
+          else HH.text ""
       , if out /= ""
           then HH.pre [ HP.class_ (H.ClassName "tool-terminal-output") ]
             [ HH.code_ [ HH.text out ] ]
@@ -460,9 +436,10 @@ renderTask ctx r =
         Just sid -> fromMaybe "idle" (Map.lookup sid ctx.sessionStatus)
         Nothing -> "idle"
       childMsgs = case childSid of
-        Just sid -> Array.sortBy (\a b -> compare a.info.time.created b.info.time.created)
-          $ Array.filter (\m -> m.info.sessionID == sid)
-          $ foldMap (\(Tuple _ v) -> [v]) (Map.toUnfoldable ctx.allMessages :: Array (Tuple MessageId MessageWithParts))
+        Just sid ->
+          let ids = fromMaybe [] (Map.lookup sid ctx.sessionIndex)
+          in Array.sortBy (\a b -> compare a.info.time.created b.info.time.created)
+            $ Array.mapMaybe (\mid -> Map.lookup mid ctx.allMessages) ids
         Nothing -> []
       visibleParts = Array.concatMap extractVisibleParts childMsgs
       isWorking = childStatus /= "idle"
@@ -618,10 +595,11 @@ toolSubtitle :: String -> Json -> String
 toolSubtitle tool input = case tool of
   "read" -> str "filePath" input
   "edit" -> str "filePath" input
+  "multiedit" -> str "filePath" input
   "write" -> str "filePath" input
   "bash" -> String.take 80 (str "command" input)
   "grep" -> str "pattern" input
-  "glob" -> str "glob" input
+  "glob" -> str "pattern" input
   "webfetch" -> str "url" input
   "find" -> str "pattern" input
   "list" -> str "path" input

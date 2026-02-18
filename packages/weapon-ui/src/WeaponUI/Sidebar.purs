@@ -16,7 +16,7 @@ import Effect.Unsafe (unsafePerformEffect)
 import Effect (Effect)
 import Web.Event.Event (EventType(..))
 import Web.UIEvent.MouseEvent as ME
-import Weapon.Types (Session, SessionId, Todo)
+import Weapon.Types (Session, SessionId)
 import WeaponUI.Icon as Icon
 
 foreign import now :: Effect Number
@@ -27,7 +27,6 @@ type Input =
   { sessions :: Array Session
   , active :: Maybe SessionId
   , status :: Map.Map SessionId String
-  , todos :: Array Todo
   }
 
 data Output
@@ -54,7 +53,6 @@ type State =
   { sessions :: Array Session
   , active :: Maybe SessionId
   , status :: Map.Map SessionId String
-  , todos :: Array Todo
   , collapsed :: Map.Map String Boolean
   , menu :: Maybe { sid :: SessionId, x :: Int, y :: Int }
   }
@@ -65,7 +63,6 @@ component = H.mkComponent
       { sessions: input.sessions
       , active: input.active
       , status: input.status
-      , todos: input.todos
       , collapsed: Map.empty
       , menu: Nothing
       }
@@ -182,7 +179,6 @@ handleAction = case _ of
     { sessions = input.sessions
     , active = input.active
     , status = input.status
-    , todos = input.todos
     }
   ClickSession sid -> do
     H.modify_ _ { menu = Nothing }

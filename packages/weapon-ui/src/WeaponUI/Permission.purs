@@ -4,12 +4,12 @@ import Prelude
 
 import Data.Argonaut (stringify)
 import Data.Maybe (Maybe(..))
-import Data.Array as Array
 import Halogen as H
 import Halogen.HTML as HH
 import Halogen.HTML.Events as HE
 import Halogen.HTML.Properties as HP
 import Weapon.Types (PermissionRequest)
+import WeaponUI.Icon as Icon
 
 type Input = Array PermissionRequest
 
@@ -35,42 +35,38 @@ component = H.mkComponent
 
 render :: forall m. State -> H.ComponentHTML Action () m
 render state =
-  HH.div [ HP.class_ (H.ClassName "dialog-overlay") ]
-    [ HH.div [ HP.class_ (H.ClassName "dialog-content") ]
-        [ HH.div [ HP.class_ (H.ClassName "dialog-title") ]
-            [ HH.text "Permission Required" ]
-        , HH.div [ HP.class_ (H.ClassName "dialog-body") ]
-            (map renderPerm state.permissions)
-        , case Array.head state.permissions of
-            Nothing -> HH.text ""
-            Just perm ->
-              HH.div [ HP.class_ (H.ClassName "dialog-actions") ]
-                [ HH.button
-                    [ HP.classes [ H.ClassName "btn", H.ClassName "btn-accent" ]
-                    , HE.onClick \_ -> ClickAllow perm.id
-                    ]
-                    [ HH.text "Allow Once" ]
-                , HH.button
-                    [ HP.classes [ H.ClassName "btn", H.ClassName "btn-accent" ]
-                    , HE.onClick \_ -> ClickAlways perm.id
-                    ]
-                    [ HH.text "Allow Always" ]
-                , HH.button
-                    [ HP.classes [ H.ClassName "btn", H.ClassName "btn-error" ]
-                    , HE.onClick \_ -> ClickDeny perm.id
-                    ]
-                    [ HH.text "Deny" ]
-                ]
-        ]
-    ]
+  HH.div [ HP.class_ (H.ClassName "inline-permissions") ]
+    (map renderPerm state.permissions)
 
-renderPerm :: forall w i. PermissionRequest -> HH.HTML w i
+renderPerm :: forall m. PermissionRequest -> H.ComponentHTML Action () m
 renderPerm perm =
-  HH.div [ HP.class_ (H.ClassName "permission-item") ]
-    [ HH.div [ HP.class_ (H.ClassName "permission-tool") ]
-        [ HH.text perm.tool ]
-    , HH.div [ HP.class_ (H.ClassName "permission-input") ]
-        [ HH.text (stringify perm.input) ]
+  HH.div [ HP.class_ (H.ClassName "inline-permission") ]
+    [ HH.div [ HP.class_ (H.ClassName "inline-permission-header") ]
+        [ HH.span [ HP.class_ (H.ClassName "inline-permission-icon") ] [ Icon.iconSm "zap" ]
+        , HH.span [ HP.class_ (H.ClassName "inline-permission-title") ] [ HH.text "Permission" ]
+        , HH.span [ HP.class_ (H.ClassName "inline-permission-tool") ] [ HH.text perm.tool ]
+        ]
+    , HH.div [ HP.class_ (H.ClassName "inline-permission-body") ]
+        [ HH.code [ HP.class_ (H.ClassName "inline-permission-input") ]
+            [ HH.text (stringify perm.input) ]
+        ]
+    , HH.div [ HP.class_ (H.ClassName "inline-permission-actions") ]
+        [ HH.button
+            [ HP.classes [ H.ClassName "inline-action-btn", H.ClassName "action-allow" ]
+            , HE.onClick \_ -> ClickAllow perm.id
+            ]
+            [ HH.text "Allow" ]
+        , HH.button
+            [ HP.classes [ H.ClassName "inline-action-btn", H.ClassName "action-always" ]
+            , HE.onClick \_ -> ClickAlways perm.id
+            ]
+            [ HH.text "Always" ]
+        , HH.button
+            [ HP.classes [ H.ClassName "inline-action-btn", H.ClassName "action-deny" ]
+            , HE.onClick \_ -> ClickDeny perm.id
+            ]
+            [ HH.text "Deny" ]
+        ]
     ]
 
 handleAction :: forall m. Action -> H.HalogenM State Action () Output m Unit
