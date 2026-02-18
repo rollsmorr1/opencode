@@ -35,7 +35,7 @@ renderUser msg =
 renderAssistant :: forall w i. RenderConfig -> MessageWithParts -> HH.HTML w i
 renderAssistant cfg msg =
   HH.div [ HP.class_ (H.ClassName "msg-assistant") ]
-    (header <> map (\e -> Part.renderWithId e.id e.part) visible)
+    (header <> groupParts visible)
   where
   visible = Array.filter (\e -> not (isHidden e.part)) msg.parts
   header = if cfg.showHeader
@@ -53,6 +53,24 @@ renderAssistant cfg msg =
             Nothing -> [])
       ]
     else []
+
+groupParts :: forall w i. Array PartEntry -> Array (HH.HTML w i)
+groupParts parts = go parts []
+  where
+  go arr acc = case Array.uncons arr of
+    Nothing -> acc
+    Just { head, tail }
+      | isInline head.part ->
+          let badges = Array.cons head (Array.takeWhile (\e -> isInline e.part) tail)
+              rest = Array.drop (Array.length badges - 1) tail
+          in go rest (acc <> [ HH.div [ HP.class_ (H.ClassName "badge-group") ]
+              (map (\e -> Part.renderWithId e.id e.part) badges) ])
+      | otherwise ->
+          go tail (acc <> [ Part.renderWithId head.id head.part ])
+
+isInline :: Part -> Boolean
+isInline (ToolPart r) = r.tool == "glob" || r.tool == "list"
+isInline _ = false
 
 isHidden :: Part -> Boolean
 isHidden (StepStartPart _) = true

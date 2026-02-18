@@ -3,16 +3,33 @@ module WeaponUI.Part (render, renderWithId, toolSubtitle, stateClass) where
 import Prelude
 
 import Data.Array as Array
-import Data.Argonaut (Json, stringify)
+import Data.Argonaut (Json, JsonDecodeError, decodeJson, stringify)
 import Data.Argonaut.Core (toObject)
+import Data.Argonaut.Decode.Decoders (decodeNumber, decodeString)
+import Data.Either (Either(..))
 import Data.Maybe (Maybe(..))
+import Data.Number.Format (fixed, toStringWith)
 import Data.String as String
 import Foreign.Object as Object
 import Halogen.HTML as HH
 import Halogen.HTML.Properties as HP
 import Halogen as H
 import Weapon.Types (Part(..), ToolState(..))
+import WeaponUI.Icon as Icon
 import WeaponUI.Markdown (renderMarkdown, renderStreamingMarkdown)
+
+chevron :: forall w i. HH.HTML w i
+chevron = HH.span [ HP.class_ (H.ClassName "expand-chevron") ] [ Icon.iconSm "chevron-right" ]
+
+type ToolRecord =
+  { id :: String
+  , tool :: String
+  , state :: ToolState
+  , input :: Json
+  , output :: Maybe Json
+  , metadata :: Maybe Json
+  , time :: Maybe Json
+  }
 
 render :: forall w i. Part -> HH.HTML w i
 render = renderWithId ""
@@ -30,14 +47,30 @@ renderWithId partId = case _ of
       [ HH.text r.text ]
 
   FilePart r ->
-    HH.div [ HP.class_ (H.ClassName "part-file") ]
-      [ HH.div [ HP.class_ (H.ClassName "file-header") ]
-          [ HH.span [ HP.class_ (H.ClassName "file-path") ] [ HH.text r.path ] ]
-      , case r.content of
-          Just c | c /= "" -> HH.pre [ HP.class_ (H.ClassName "file-code") ]
-            [ HH.code_ [ HH.text c ] ]
-          _ -> HH.text ""
-      ]
+    let content = case r.content of
+          Just c | c /= "" -> c
+          _ -> ""
+        lines = if content == "" then 0
+                else Array.length (String.split (String.Pattern "\n") content)
+        ext = fileExt r.path
+        lang = extToLang ext
+    in HH.details
+        ([ HP.class_ (H.ClassName "part-file") ] <> if lines <= 30 && content /= "" then [ HP.attr (H.AttrName "open") "" ] else [])
+        [ HH.summary [ HP.class_ (H.ClassName "file-header") ]
+            [ chevron
+            , HH.span [ HP.class_ (H.ClassName "file-path") ] [ HH.text r.path ]
+            , if ext /= ""
+                then HH.span [ HP.class_ (H.ClassName "file-ext") ] [ HH.text ext ]
+                else HH.text ""
+            , if lines > 0
+                then HH.span [ HP.class_ (H.ClassName "file-lines") ] [ HH.text (show lines <> " lines") ]
+                else HH.text ""
+            ]
+        , if content /= ""
+            then HH.pre [ HP.class_ (H.ClassName "file-code") ]
+              [ HH.code [ HP.class_ (H.ClassName ("language-" <> lang)) ] [ HH.text content ] ]
+            else HH.text ""
+        ]
 
   PatchPart r ->
     if Array.null r.files then HH.text ""
@@ -59,9 +92,50 @@ renderWithId partId = case _ of
         ]
       Nothing -> HH.text ""
 
+  CompactionPart _ ->
+    HH.div [ HP.class_ (H.ClassName "compaction-divider") ]
+      [ HH.hr [ HP.class_ (H.ClassName "compaction-line") ]
+      , HH.span [ HP.class_ (H.ClassName "compaction-label") ] [ HH.text "session compacted" ]
+      , HH.hr [ HP.class_ (H.ClassName "compaction-line") ]
+      ]
+
+  RetryPart r ->
+    HH.div [ HP.class_ (H.ClassName "tool-retry") ]
+      [ HH.span [ HP.class_ (H.ClassName "tool-retry-icon") ] [ HH.text "⟳" ]
+      , HH.text ("Retrying" <> if r.attempt > 1 then " (attempt " <> show r.attempt <> ")" else "")
+      ]
+
+  SubtaskPart r ->
+    HH.div [ HP.class_ (H.ClassName "tool-subtask") ]
+      [ HH.div [ HP.class_ (H.ClassName "tool-subtask-header") ]
+          [ HH.span [ HP.class_ (H.ClassName "tool-dot-sm running") ] []
+          , HH.span [ HP.class_ (H.ClassName "tool-subtask-agent") ] [ HH.text r.agent ]
+          , if r.description /= ""
+              then HH.span [ HP.class_ (H.ClassName "tool-subtask-desc") ] [ HH.text r.description ]
+              else HH.text ""
+          ]
+      ]
+
   ImagePart r ->
     HH.div [ HP.class_ (H.ClassName "part-image") ]
-      [ HH.img [ HP.src r.image, HP.alt "Image", HP.class_ (H.ClassName "message-image") ] ]
+      [ HH.img
+          [ HP.src r.image
+          , HP.alt "Image"
+          , HP.class_ (H.ClassName "image-preview")
+          , HP.attr (H.AttrName "onclick") "this.parentElement.classList.add('expanded')"
+          ]
+      , HH.div
+          [ HP.class_ (H.ClassName "image-overlay")
+          , HP.attr (H.AttrName "onclick") "this.parentElement.classList.remove('expanded')"
+          ]
+          [ HH.img
+              [ HP.src r.image
+              , HP.alt "Image"
+              , HP.class_ (H.ClassName "image-full")
+              , HP.attr (H.AttrName "onclick") "event.stopPropagation()"
+              ]
+          ]
+      ]
 
   StepStartPart _ -> HH.text ""
   StepFinishPart _ -> HH.text ""
@@ -69,22 +143,24 @@ renderWithId partId = case _ of
   UnknownPart _ -> HH.text ""
 
 -- Tool-specific rendering
-renderTool :: forall w i. { id :: String, tool :: String, state :: ToolState, input :: Json, output :: Maybe Json } -> HH.HTML w i
+renderTool :: forall w i. ToolRecord -> HH.HTML w i
 renderTool r = case r.tool of
-  "read" -> renderBadge r
+  "read" -> renderRead r
   "glob" -> renderBadge r
   "list" -> renderBadge r
   "edit" -> renderDiff r
   "multiedit" -> renderDiff r
   "write" -> renderWrite r
   "bash" -> renderTerminal r
+  "todowrite" -> renderTodos r
+  "todoread" -> renderTodos r
   "grep" -> renderSearch r
   "find" -> renderSearch r
   "codesearch" -> renderSearch r
   _ -> renderDefault r
 
 -- File badge pill for read/glob/list
-renderBadge :: forall w i. { id :: String, tool :: String, state :: ToolState, input :: Json, output :: Maybe Json } -> HH.HTML w i
+renderBadge :: forall w i. ToolRecord -> HH.HTML w i
 renderBadge r =
   let label = case r.tool of
         "read" -> lastSegment (str "filePath" r.input)
@@ -96,39 +172,135 @@ renderBadge r =
     , HH.text (if label == "" then r.tool else label)
     ]
 
+-- Expandable file read with content preview
+renderRead :: forall w i. ToolRecord -> HH.HTML w i
+renderRead r =
+  let path = str "filePath" r.input
+      label = lastSegment path
+      raw = case r.output of
+        Just o -> jsonStr o
+        Nothing -> ""
+      content = extractReadContent raw
+      lines = if content == "" then 0
+              else Array.length (String.split (String.Pattern "\n") content)
+      lineInfo = if lines == 0 then "" else show lines <> " lines"
+  in HH.details [ HP.class_ (H.ClassName "tool-read") ]
+      [ HH.summary [ HP.class_ (H.ClassName "tool-read-summary") ]
+          [ chevron
+          , HH.span [ HP.class_ (H.ClassName "tool-read-icon") ] [ Icon.iconSm "eye" ]
+          , HH.span [ HP.class_ (H.ClassName "tool-read-path") ] [ HH.text label ]
+          , if lineInfo /= ""
+              then HH.span [ HP.class_ (H.ClassName "tool-read-lines") ] [ HH.text lineInfo ]
+              else HH.text ""
+          ]
+      , if content /= ""
+          then HH.pre [ HP.class_ (H.ClassName "tool-read-content") ]
+            [ HH.code_ [ HH.text content ] ]
+          else HH.text ""
+      ]
+
+extractReadContent :: String -> String
+extractReadContent raw =
+  case String.indexOf (String.Pattern "<content>") raw of
+    Just i ->
+      let after = String.drop (i + 9) raw
+          body = case String.indexOf (String.Pattern "</content>") after of
+            Just j -> String.take j after
+            Nothing -> after
+      in stripLineNumbers body
+    Nothing ->
+      case String.indexOf (String.Pattern "<entries>") raw of
+        Just i ->
+          let after = String.drop (i + 9) raw
+          in case String.indexOf (String.Pattern "</entries>") after of
+            Just j -> String.take j after
+            Nothing -> after
+        Nothing -> raw
+
+stripLineNumbers :: String -> String
+stripLineNumbers text =
+  let lines = String.split (String.Pattern "\n") text
+  in String.joinWith "\n" (map stripNum lines)
+  where
+  stripNum line = case String.indexOf (String.Pattern ": ") line of
+    Just i | i <= 6 ->
+      let prefix = String.take i line
+      in if allDigits prefix then String.drop (i + 2) line else line
+    _ -> line
+  allDigits s = s /= "" && not (Array.any (\c -> c < "0" || c > "9")
+    (map String.singleton (String.toCodePointArray s)))
+
+
 -- Code diff block for edit/multiedit
-renderDiff :: forall w i. { id :: String, tool :: String, state :: ToolState, input :: Json, output :: Maybe Json } -> HH.HTML w i
+renderDiff :: forall w i. ToolRecord -> HH.HTML w i
 renderDiff r =
   let path = str "filePath" r.input
       old = str "oldString" r.input
       new = str "newString" r.input
       isOpen = r.state == Running || r.state == Pending
+      entries = diffLines old new
   in HH.details
       ([ HP.class_ (H.ClassName "tool-diff") ] <> if isOpen then [ HP.attr (H.AttrName "open") "" ] else [])
       [ HH.summary [ HP.class_ (H.ClassName "tool-diff-header") ]
-          [ HH.span [ HP.classes [ H.ClassName "tool-dot-sm", H.ClassName (stateClass r.state) ] ] []
-          , HH.span [ HP.class_ (H.ClassName "tool-diff-path") ] [ HH.text (lastSegment path) ]
+          [ chevron
+          , HH.span [ HP.classes [ H.ClassName "tool-dot-sm", H.ClassName (stateClass r.state) ] ] []
+          , HH.span [ HP.class_ (H.ClassName "tool-diff-path") ] [ HH.text path ]
           , HH.span [ HP.class_ (H.ClassName "tool-diff-status") ] [ HH.text (stateLabel r.state) ]
           ]
       , HH.div [ HP.class_ (H.ClassName "tool-diff-body") ]
-          (if old /= ""
-            then
-              [ HH.div [ HP.class_ (H.ClassName "diff-removed") ] [ HH.text old ]
-              , HH.div [ HP.class_ (H.ClassName "diff-added") ] [ HH.text new ]
-              ]
-            else
-              [ HH.div [ HP.class_ (H.ClassName "diff-added") ] [ HH.text new ] ]
-          )
+          (map renderDiffEntry entries)
       ]
 
+renderDiffEntry :: forall w i. { tag :: String, text :: String } -> HH.HTML w i
+renderDiffEntry entry =
+  HH.div [ HP.class_ (H.ClassName ("diff-line diff-line-" <> entry.tag)) ]
+    [ HH.span [ HP.class_ (H.ClassName "diff-sign") ]
+        [ HH.text (case entry.tag of
+            "removed" -> "-"
+            "added" -> "+"
+            _ -> " ")
+        ]
+    , HH.span [ HP.class_ (H.ClassName "diff-text") ]
+        [ HH.text (if entry.text == "" then " " else entry.text) ]
+    ]
+
+diffLines :: String -> String -> Array { tag :: String, text :: String }
+diffLines old new =
+  let oldArr = String.split (String.Pattern "\n") old
+      newArr = String.split (String.Pattern "\n") new
+      pLen = prefixLen oldArr newArr 0
+      oldRest = Array.drop pLen oldArr
+      newRest = Array.drop pLen newArr
+      sLen = suffixLen oldRest newRest 0
+      prefix = Array.take pLen oldArr
+      oldMid = Array.take (Array.length oldRest - sLen) oldRest
+      newMid = Array.take (Array.length newRest - sLen) newRest
+      suffix = Array.drop (Array.length oldRest - sLen) oldRest
+  in map (\l -> { tag: "context", text: l }) prefix
+     <> map (\l -> { tag: "removed", text: l }) oldMid
+     <> map (\l -> { tag: "added", text: l }) newMid
+     <> map (\l -> { tag: "context", text: l }) suffix
+  where
+  prefixLen a b i = case Array.index a i, Array.index b i of
+    Just x, Just y | x == y -> prefixLen a b (i + 1)
+    _, _ -> i
+  suffixLen a b i =
+    let ai = Array.length a - 1 - i
+        bi = Array.length b - 1 - i
+    in if ai < 0 || bi < 0 then i
+       else case Array.index a ai, Array.index b bi of
+         Just x, Just y | x == y -> suffixLen a b (i + 1)
+         _, _ -> i
+
 -- Write file block
-renderWrite :: forall w i. { id :: String, tool :: String, state :: ToolState, input :: Json, output :: Maybe Json } -> HH.HTML w i
+renderWrite :: forall w i. ToolRecord -> HH.HTML w i
 renderWrite r =
   let path = str "filePath" r.input
       content = str "content" r.input
   in HH.details [ HP.class_ (H.ClassName "tool-diff") ]
       [ HH.summary [ HP.class_ (H.ClassName "tool-diff-header") ]
-          [ HH.span [ HP.classes [ H.ClassName "tool-dot-sm", H.ClassName (stateClass r.state) ] ] []
+          [ chevron
+          , HH.span [ HP.classes [ H.ClassName "tool-dot-sm", H.ClassName (stateClass r.state) ] ] []
           , HH.span [ HP.class_ (H.ClassName "tool-diff-path") ] [ HH.text (lastSegment path) ]
           , HH.span [ HP.class_ (H.ClassName "tool-diff-label") ] [ HH.text "created" ]
           , HH.span [ HP.class_ (H.ClassName "tool-diff-status") ] [ HH.text (stateLabel r.state) ]
@@ -140,36 +312,126 @@ renderWrite r =
       ]
 
 -- Terminal block for bash
-renderTerminal :: forall w i. { id :: String, tool :: String, state :: ToolState, input :: Json, output :: Maybe Json } -> HH.HTML w i
+renderTerminal :: forall w i. ToolRecord -> HH.HTML w i
 renderTerminal r =
   let cmd = str "command" r.input
+      desc = str "description" r.input
       out = case r.output of
         Just o -> jsonStr o
         Nothing -> ""
-  in HH.details [ HP.class_ (H.ClassName "tool-terminal") ]
+      exit = metaStr "exit" r.metadata
+      duration = formatDuration r.time
+      isOpen = r.state == Running || r.state == Pending
+      status = case r.state of
+        Completed | exit /= "" && exit /= "0" -> "Exit " <> exit
+        _ -> terminalStatus r.state
+  in HH.details
+      ([ HP.class_ (H.ClassName "tool-terminal") ] <> if isOpen then [ HP.attr (H.AttrName "open") "" ] else [])
       [ HH.summary [ HP.class_ (H.ClassName "tool-terminal-header") ]
-          [ HH.span [ HP.class_ (H.ClassName "tool-terminal-prompt") ] [ HH.text "$ " ]
-          , HH.span [ HP.class_ (H.ClassName "tool-terminal-cmd") ] [ HH.text (String.take 100 cmd) ]
+          [ chevron
+          , HH.span [ HP.class_ (H.ClassName "tool-terminal-prompt") ] [ HH.text "$ " ]
+          , HH.span [ HP.class_ (H.ClassName "tool-terminal-cmd") ]
+              [ HH.text (if desc /= "" && desc /= cmd then desc else cmd) ]
+          , if duration /= ""
+              then HH.span [ HP.class_ (H.ClassName "tool-terminal-duration") ] [ HH.text duration ]
+              else HH.text ""
           , HH.span [ HP.classes [ H.ClassName "tool-terminal-status", H.ClassName (stateClass r.state) ] ]
-              [ HH.text (terminalStatus r.state) ]
+              [ HH.text status ]
           ]
       , if out /= ""
           then HH.pre [ HP.class_ (H.ClassName "tool-terminal-output") ]
-            [ HH.code_ [ HH.text (String.take 2000 out) ] ]
+            [ HH.code_ [ HH.text out ] ]
           else HH.text ""
       ]
 
--- Search result for grep/find
-renderSearch :: forall w i. { id :: String, tool :: String, state :: ToolState, input :: Json, output :: Maybe Json } -> HH.HTML w i
-renderSearch r =
-  HH.div [ HP.class_ (H.ClassName "tool-line") ]
-    [ HH.span [ HP.classes [ H.ClassName "tool-dot", H.ClassName (stateClass r.state) ] ] []
-    , HH.span [ HP.class_ (H.ClassName "tool-label") ] [ HH.text r.tool ]
-    , HH.span [ HP.class_ (H.ClassName "tool-detail") ] [ HH.text (toolSubtitle r.tool r.input) ]
+-- Todo checklist for todowrite/todoread
+renderTodos :: forall w i. ToolRecord -> HH.HTML w i
+renderTodos r =
+  let items = parseTodos r.metadata
+      done = Array.length (Array.filter (\t -> t.status == "completed") items)
+      total = Array.length items
+  in if Array.null items then renderDefault r
+     else HH.div [ HP.class_ (H.ClassName "tool-todos") ]
+       [ HH.div [ HP.class_ (H.ClassName "tool-todos-header") ]
+           [ HH.span [ HP.classes [ H.ClassName "tool-dot-sm", H.ClassName (stateClass r.state) ] ] []
+           , HH.span [ HP.class_ (H.ClassName "tool-todos-label") ] [ HH.text "Plan" ]
+           , HH.span [ HP.class_ (H.ClassName "tool-todos-count") ]
+               [ HH.text (show done <> "/" <> show total) ]
+           ]
+       , HH.div [ HP.class_ (H.ClassName "tool-todos-list") ]
+           (map renderTodoItem items)
+       ]
+
+renderTodoItem :: forall w i. { content :: String, status :: String } -> HH.HTML w i
+renderTodoItem item =
+  HH.div [ HP.classes [ H.ClassName "todo-item", H.ClassName ("todo-" <> item.status) ] ]
+    [ HH.span [ HP.class_ (H.ClassName "todo-icon") ]
+        [ HH.text (case item.status of
+            "completed" -> "✓"
+            "in_progress" -> "→"
+            "cancelled" -> "✕"
+            _ -> "○")
+        ]
+    , HH.span [ HP.class_ (H.ClassName "todo-content") ] [ HH.text item.content ]
     ]
 
+parseTodos :: Maybe Json -> Array { content :: String, status :: String }
+parseTodos = case _ of
+  Nothing -> []
+  Just j -> case toObject j of
+    Nothing -> []
+    Just obj -> case Object.lookup "todos" obj of
+      Nothing -> []
+      Just todosJ -> case (decodeJson todosJ :: Either JsonDecodeError (Array Json)) of
+        Right items -> Array.mapMaybe decodeTodoItem items
+        Left _ -> []
+  where
+  decodeTodoItem j = case toObject j of
+    Nothing -> Nothing
+    Just obj ->
+      let content = case Object.lookup "content" obj of
+            Just c -> case decodeString c of
+              Right s -> s
+              Left _ -> ""
+            Nothing -> ""
+          status = case Object.lookup "status" obj of
+            Just s -> case decodeString s of
+              Right v -> v
+              Left _ -> "pending"
+            Nothing -> "pending"
+      in if content == "" then Nothing else Just { content, status }
+
+-- Expandable search results for grep/glob/codesearch
+renderSearch :: forall w i. ToolRecord -> HH.HTML w i
+renderSearch r =
+  let pattern = toolSubtitle r.tool r.input
+      out = case r.output of
+        Just o -> jsonStr o
+        Nothing -> ""
+      count = case metaStr "matches" r.metadata of
+        "" -> metaStr "count" r.metadata
+        c -> c
+      countLabel = if count /= "" && count /= "0" then count <> " matches"
+                   else if count == "0" then "no matches"
+                   else ""
+  in HH.details [ HP.class_ (H.ClassName "tool-search") ]
+      [ HH.summary [ HP.class_ (H.ClassName "tool-search-header") ]
+          [ chevron
+          , HH.span [ HP.classes [ H.ClassName "tool-dot-sm", H.ClassName (stateClass r.state) ] ] []
+          , HH.span [ HP.class_ (H.ClassName "tool-search-label") ] [ HH.text r.tool ]
+          , HH.span [ HP.class_ (H.ClassName "tool-search-pattern") ] [ HH.text ("\"" <> pattern <> "\"") ]
+          , if countLabel /= ""
+              then HH.span [ HP.class_ (H.ClassName "tool-search-count") ] [ HH.text countLabel ]
+              else HH.text ""
+          ]
+      , if out /= "" && out /= "No files found"
+          then HH.pre [ HP.class_ (H.ClassName "tool-search-output") ]
+            [ HH.code_ [ HH.text out ] ]
+          else HH.text ""
+      ]
+
 -- Default one-liner for unknown tools
-renderDefault :: forall w i. { id :: String, tool :: String, state :: ToolState, input :: Json, output :: Maybe Json } -> HH.HTML w i
+renderDefault :: forall w i. ToolRecord -> HH.HTML w i
 renderDefault r =
   HH.div [ HP.class_ (H.ClassName "tool-line") ]
     [ HH.span [ HP.classes [ H.ClassName "tool-dot", H.ClassName (stateClass r.state) ] ] []
@@ -182,15 +444,82 @@ str :: String -> Json -> String
 str key input = case toObject input of
   Nothing -> ""
   Just obj -> case Object.lookup key obj of
-    Just v -> case stringify v of
-      s | String.take 1 s == "\"" -> String.drop 1 (String.take (String.length s - 1) s)
-      s -> s
+    Just v -> case decodeString v of
+      Right s -> s
+      Left _ -> stringify v
     Nothing -> ""
 
 jsonStr :: Json -> String
-jsonStr j =
-  let s = stringify j
-  in if String.take 1 s == "\"" then String.drop 1 (String.take (String.length s - 1) s) else s
+jsonStr j = case decodeString j of
+  Right s -> s
+  Left _ -> stringify j
+
+metaStr :: String -> Maybe Json -> String
+metaStr key = case _ of
+  Nothing -> ""
+  Just j -> case toObject j of
+    Nothing -> ""
+    Just obj -> case Object.lookup key obj of
+      Just v ->
+        let s = stringify v
+        in if s == "null" then ""
+           else if String.take 1 s == "\"" then String.drop 1 (String.take (String.length s - 1) s)
+           else s
+      Nothing -> ""
+
+formatDuration :: Maybe Json -> String
+formatDuration = case _ of
+  Nothing -> ""
+  Just j -> case toObject j of
+    Nothing -> ""
+    Just obj ->
+      case Object.lookup "start" obj, Object.lookup "end" obj of
+        Just startJ, Just endJ ->
+          case decodeNumber startJ, decodeNumber endJ of
+            Right start, Right end ->
+              let ms = end - start
+              in if ms < 1000.0 then toStringWith (fixed 0) ms <> "ms"
+                 else toStringWith (fixed 1) (ms / 1000.0) <> "s"
+            _, _ -> ""
+        _, _ -> ""
+
+fileExt :: String -> String
+fileExt path =
+  let name = lastSegment path
+  in case String.lastIndexOf (String.Pattern ".") name of
+    Just i | i > 0 -> String.drop i name
+    _ -> ""
+
+extToLang :: String -> String
+extToLang = case _ of
+  ".ts" -> "typescript"
+  ".tsx" -> "typescript"
+  ".js" -> "javascript"
+  ".jsx" -> "javascript"
+  ".py" -> "python"
+  ".rb" -> "ruby"
+  ".rs" -> "rust"
+  ".go" -> "go"
+  ".java" -> "java"
+  ".c" -> "c"
+  ".cpp" -> "cpp"
+  ".h" -> "c"
+  ".css" -> "css"
+  ".html" -> "html"
+  ".json" -> "json"
+  ".yaml" -> "yaml"
+  ".yml" -> "yaml"
+  ".md" -> "markdown"
+  ".sh" -> "bash"
+  ".bash" -> "bash"
+  ".sql" -> "sql"
+  ".purs" -> "haskell"
+  ".hs" -> "haskell"
+  ".toml" -> "toml"
+  ".xml" -> "xml"
+  ".svelte" -> "html"
+  ".vue" -> "html"
+  e -> String.drop 1 e
 
 lastSegment :: String -> String
 lastSegment s = go s

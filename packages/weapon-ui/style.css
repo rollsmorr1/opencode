@@ -480,6 +480,15 @@ body {
   padding: 4px 0;
 }
 
+.msg-assistant > * + * {
+  margin-top: 8px;
+}
+
+.msg-assistant > .part-text + .part-text,
+.msg-assistant > .badge-group + .badge-group {
+  margin-top: 4px;
+}
+
 .msg-assistant + .msg-assistant {
   padding-top: 0;
 }
@@ -784,19 +793,97 @@ body {
   min-width: 0;
 }
 
-/* File badge pill — for read/glob/list */
+/* Badge group — wraps consecutive inline badges */
+.badge-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+/* Expand chevron icon */
+.expand-chevron {
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+  opacity: 0.4;
+}
+
+details[open] > summary .expand-chevron {
+  transform: rotate(90deg);
+}
+
+/* File badge pill — for glob/list */
 .tool-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 3px 10px;
-  margin: 2px 4px 2px 0;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: 20px;
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--fg-muted);
+}
+
+/* Read file block — expandable */
+.tool-read {
+  margin: 4px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.tool-read-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: var(--bg-surface);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.tool-read-summary::-webkit-details-marker {
+  display: none;
+}
+
+.tool-read-icon {
+  font-size: 11px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.tool-read-path {
+  color: var(--fg-secondary);
+}
+
+.tool-read-lines {
+  margin-left: auto;
+  color: var(--fg-dim);
+  font-size: 11px;
+}
+
+.tool-read-content {
+  margin: 0;
+  padding: 10px 14px;
+  background: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  max-height: 400px;
+  overflow-y: auto;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--fg-secondary);
+}
+
+.tool-read-content code {
+  font-family: inherit;
+  font-size: inherit;
 }
 
 /* Code diff block — for edit/write */
@@ -850,22 +937,49 @@ body {
   overflow-y: auto;
 }
 
-.diff-removed {
-  padding: 4px 14px;
-  white-space: pre-wrap;
-  word-break: break-all;
-  color: #f87171;
-  background: rgba(248, 113, 113, 0.06);
-  border-left: 3px solid rgba(248, 113, 113, 0.3);
+.diff-line {
+  display: flex;
+  line-height: 1.5;
+  border-left: 3px solid transparent;
 }
 
-.diff-added {
-  padding: 4px 14px;
+.diff-sign {
+  flex-shrink: 0;
+  width: 24px;
+  text-align: center;
+  user-select: none;
+  color: var(--fg-dim);
+}
+
+.diff-text {
+  flex: 1;
   white-space: pre-wrap;
   word-break: break-all;
+  padding-right: 8px;
+}
+
+.diff-line-removed {
+  background: rgba(248, 113, 113, 0.08);
+  border-left-color: rgba(248, 113, 113, 0.4);
+}
+
+.diff-line-removed .diff-sign,
+.diff-line-removed .diff-text {
+  color: #f87171;
+}
+
+.diff-line-added {
+  background: rgba(74, 222, 128, 0.08);
+  border-left-color: rgba(74, 222, 128, 0.4);
+}
+
+.diff-line-added .diff-sign,
+.diff-line-added .diff-text {
   color: #4ade80;
-  background: rgba(74, 222, 128, 0.06);
-  border-left: 3px solid rgba(74, 222, 128, 0.3);
+}
+
+.diff-line-context .diff-text {
+  color: var(--fg-dim);
 }
 
 /* Terminal block — for bash */
@@ -905,10 +1019,24 @@ body {
   min-width: 0;
 }
 
-.tool-terminal-status {
+.tool-terminal-duration {
   margin-left: auto;
   font-size: 11px;
+  color: var(--fg-dim);
   flex-shrink: 0;
+}
+
+.tool-terminal-status {
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.tool-terminal-duration + .tool-terminal-status {
+  margin-left: 8px;
+}
+
+.tool-terminal-cmd + .tool-terminal-status {
+  margin-left: auto;
 }
 
 .tool-terminal-status.completed {
@@ -947,6 +1075,245 @@ body {
   font-size: inherit;
 }
 
+/* Todo checklist — for todowrite */
+.tool-todos {
+  margin: 6px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.tool-todos-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-surface);
+  font-size: 12px;
+}
+
+.tool-todos-label {
+  color: var(--fg-secondary);
+  font-weight: 500;
+}
+
+.tool-todos-count {
+  margin-left: auto;
+  color: var(--fg-dim);
+  font-size: 11px;
+}
+
+.tool-todos-list {
+  padding: 6px 12px;
+  background: var(--bg);
+}
+
+.todo-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 13px;
+}
+
+.todo-icon {
+  flex-shrink: 0;
+  width: 16px;
+  text-align: center;
+  font-size: 12px;
+}
+
+.todo-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.todo-completed .todo-icon {
+  color: #22c55e;
+}
+
+.todo-completed .todo-content {
+  color: var(--fg-dim);
+  text-decoration: line-through;
+}
+
+.todo-in_progress .todo-icon {
+  color: var(--accent);
+}
+
+.todo-in_progress .todo-content {
+  color: var(--fg);
+}
+
+.todo-pending .todo-icon {
+  color: var(--fg-dim);
+}
+
+.todo-pending .todo-content {
+  color: var(--fg-secondary);
+}
+
+.todo-cancelled .todo-icon {
+  color: var(--fg-dim);
+}
+
+.todo-cancelled .todo-content {
+  color: var(--fg-dim);
+  text-decoration: line-through;
+}
+
+/* Compaction divider */
+.compaction-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.compaction-line {
+  flex: 1;
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 0;
+}
+
+.compaction-label {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--fg-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+/* Retry indicator */
+.tool-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  margin: 2px 0;
+  font-size: 12px;
+  color: var(--warning);
+}
+
+.tool-retry-icon {
+  font-size: 14px;
+}
+
+/* Subtask block — for task/sub-agent */
+.tool-subtask {
+  margin: 6px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.tool-subtask-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-surface);
+  font-size: 12px;
+}
+
+.tool-subtask-agent {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.tool-subtask-desc {
+  color: var(--fg-secondary);
+}
+
+/* Search results — for grep/glob/codesearch */
+.tool-search {
+  margin: 4px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.tool-search-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--bg-surface);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.tool-search-header::-webkit-details-marker {
+  display: none;
+}
+
+.tool-search-label {
+  color: var(--fg-dim);
+}
+
+.tool-search-pattern {
+  color: var(--fg-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.tool-search-count {
+  margin-left: auto;
+  color: var(--fg-dim);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.tool-search-output {
+  margin: 0;
+  padding: 10px 14px;
+  background: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  max-height: 400px;
+  overflow-y: auto;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--fg-secondary);
+}
+
+.tool-search-output code {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+/* Progress bar — always visible at top when busy */
+.thread-progress {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  height: 2px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.thread-progress-bar {
+  height: 100%;
+  width: 30%;
+  background: var(--accent);
+  border-radius: 1px;
+  animation: progress-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes progress-slide {
+  0% { transform: translateX(-100%); }
+  50% { transform: translateX(233%); }
+  100% { transform: translateX(-100%); }
+}
+
 /* Working indicator */
 .thread-activity {
   display: flex;
@@ -980,13 +1347,39 @@ body {
   gap: 8px;
   padding: 8px 14px;
   background: var(--bg-surface);
-  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  list-style: none;
+}
+
+.file-header::-webkit-details-marker {
+  display: none;
 }
 
 .file-path {
   font-size: 12px;
   color: var(--fg-muted);
   font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.file-ext {
+  font-size: 10px;
+  color: var(--fg-dim);
+  padding: 1px 6px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.file-lines {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--fg-dim);
+  flex-shrink: 0;
 }
 
 .file-code {
@@ -1654,13 +2047,43 @@ body {
 
 .part-image {
   margin: 10px 0;
+  position: relative;
 }
 
-.message-image {
+.image-preview {
   max-width: 100%;
-  max-height: 400px;
+  max-height: 300px;
   border-radius: var(--radius);
   border: 1px solid var(--border);
+  cursor: zoom-in;
+  transition: opacity 0.15s;
+}
+
+.image-preview:hover {
+  opacity: 0.85;
+}
+
+.image-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(0, 0, 0, 0.85);
+  align-items: center;
+  justify-content: center;
+  cursor: zoom-out;
+}
+
+.part-image.expanded .image-overlay {
+  display: flex;
+}
+
+.image-full {
+  max-width: 90vw;
+  max-height: 90vh;
+  border-radius: var(--radius);
+  object-fit: contain;
+  cursor: default;
 }
 
 /* Command Palette */
