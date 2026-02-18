@@ -7,7 +7,7 @@ import Data.Argonaut.Core (toObject, toArray)
 import Data.Argonaut.Decode.Decoders (decodeString)
 import Data.Array as Array
 import Data.Either (Either(..))
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Maybe (Maybe(..))
 import Data.String as String
 import Data.Tuple (Tuple(..))
 import Effect.Aff.Class (class MonadAff, liftAff)
@@ -34,13 +34,14 @@ type Provider =
 type Input =
   { open :: Boolean
   , config :: Config
+  , version :: String
   }
 
 data Output = Close
 
-data Tab = Providers | General
+data Section = General | Providers | Shortcuts | About
 
-derive instance eqTab :: Eq Tab
+derive instance eqSection :: Eq Section
 
 data Action
   = Receive Input
@@ -48,7 +49,7 @@ data Action
   | ClickOverlay
   | StopProp ME.MouseEvent
   | HandleKey KE.KeyboardEvent
-  | SwitchTab Tab
+  | SwitchSection Section
   | ClickProvider String
   | UpdateKeyInput String
   | SubmitKey
@@ -58,7 +59,8 @@ data Action
 type State =
   { open :: Boolean
   , config :: Config
-  , tab :: Tab
+  , version :: String
+  , section :: Section
   , providers :: Array Provider
   , connected :: Array String
   , loading :: Boolean
@@ -73,7 +75,8 @@ component = H.mkComponent
   { initialState: \input ->
       { open: input.open
       , config: input.config
-      , tab: Providers
+      , version: input.version
+      , section: General
       , providers: []
       , connected: []
       , loading: false
@@ -98,41 +101,92 @@ render state
             [ HP.class_ (H.ClassName "settings-panel")
             , HE.onClick \e -> StopProp e
             ]
-            [ HH.div [ HP.class_ (H.ClassName "settings-header") ]
-                [ HH.div [ HP.class_ (H.ClassName "settings-title") ]
-                    [ HH.text "Settings" ]
-                , HH.button [ HP.class_ (H.ClassName "settings-close"), HE.onClick \_ -> ClickOverlay ]
-                    [ Icon.iconSm "x" ]
+            [ HH.div [ HP.class_ (H.ClassName "settings-layout") ]
+                [ renderNav state
+                , renderContent state
                 ]
-            , HH.div [ HP.class_ (H.ClassName "settings-tabs") ]
-                [ tabBtn Providers "providers" state.tab
-                , tabBtn General "general" state.tab
-                ]
-            , HH.div [ HP.class_ (H.ClassName "settings-body") ]
-                [ case state.tab of
-                    Providers -> renderProviders state
-                    General -> renderGeneral state
-                ]
-            , case state.message of
-                Nothing -> HH.text ""
-                Just msg ->
-                  HH.div [ HP.classes [ H.ClassName "settings-message", H.ClassName (if msg.error then "error" else "success") ] ]
-                    [ HH.text msg.text ]
             ]
         ]
-  where
-  tabBtn tab label active =
-    HH.button
-      [ HP.classes $ map H.ClassName $ [ "settings-tab" ] <> if tab == active then [ "active" ] else []
-      , HE.onClick \_ -> SwitchTab tab
-      ]
-      [ HH.text label ]
 
+renderNav :: forall m. State -> H.ComponentHTML Action () m
+renderNav state =
+  HH.div [ HP.class_ (H.ClassName "settings-nav") ]
+    [ HH.div [ HP.class_ (H.ClassName "settings-nav-header") ]
+        [ HH.span [ HP.class_ (H.ClassName "settings-nav-title") ] [ HH.text "Settings" ] ]
+    , HH.div [ HP.class_ (H.ClassName "settings-nav-items") ]
+        [ navItem General "settings" "General" state.section
+        , navItem Providers "zap" "Providers" state.section
+        , navItem Shortcuts "keyboard" "Shortcuts" state.section
+        , navItem About "info" "About" state.section
+        ]
+    , HH.div [ HP.class_ (H.ClassName "settings-nav-footer") ]
+        [ if state.version /= ""
+            then HH.span [ HP.class_ (H.ClassName "settings-nav-version") ] [ HH.text ("v" <> state.version) ]
+            else HH.text ""
+        ]
+    ]
+  where
+  navItem section iconName label active =
+    HH.button
+      [ HP.classes $ map H.ClassName $ [ "settings-nav-item" ] <> if section == active then [ "active" ] else []
+      , HE.onClick \_ -> SwitchSection section
+      ]
+      [ Icon.iconSm iconName
+      , HH.span [] [ HH.text label ]
+      ]
+
+renderContent :: forall m. State -> H.ComponentHTML Action () m
+renderContent state =
+  HH.div [ HP.class_ (H.ClassName "settings-content") ]
+    [ HH.div [ HP.class_ (H.ClassName "settings-content-header") ]
+        [ HH.div [ HP.class_ (H.ClassName "settings-content-title") ] [ HH.text sectionTitle ]
+        , HH.button [ HP.class_ (H.ClassName "settings-close"), HE.onClick \_ -> ClickOverlay ]
+            [ Icon.iconSm "x" ]
+        ]
+    , HH.div [ HP.class_ (H.ClassName "settings-content-body") ]
+        [ case state.section of
+            General -> renderGeneral state
+            Providers -> renderProviders state
+            Shortcuts -> renderShortcuts
+            About -> renderAbout state
+        ]
+    , case state.message of
+        Nothing -> HH.text ""
+        Just msg ->
+          HH.div [ HP.classes [ H.ClassName "settings-toast", H.ClassName (if msg.error then "error" else "success") ] ]
+            [ HH.text msg.text ]
+    ]
+  where
+  sectionTitle = case state.section of
+    General -> "General"
+    Providers -> "Providers"
+    Shortcuts -> "Keyboard Shortcuts"
+    About -> "About"
+
+-- General section
+renderGeneral :: forall m. State -> H.ComponentHTML Action () m
+renderGeneral state =
+  HH.div [ HP.class_ (H.ClassName "settings-section") ]
+    [ settingsGroup "Connection"
+        [ infoRow "Server" (state.config.baseUrl <> ":" <> show state.config.port)
+        , infoRow "Status" (show (Array.length state.connected) <> " of " <> show (Array.length state.providers) <> " providers connected")
+        ]
+    , settingsGroup "Project"
+        [ infoRow "Directory" state.config.directory
+        ]
+    , HH.div [ HP.class_ (H.ClassName "settings-hint") ]
+        [ HH.text "Edit "
+        , HH.span [ HP.class_ (H.ClassName "settings-hint-path") ] [ HH.text "~/.config/opencode/config.json" ]
+        , HH.text " for advanced configuration"
+        ]
+    ]
+
+-- Providers section
 renderProviders :: forall m. State -> H.ComponentHTML Action () m
 renderProviders state =
   HH.div [ HP.class_ (H.ClassName "settings-section") ]
     [ HH.div [ HP.class_ (H.ClassName "settings-section-desc") ]
-        [ HH.text "Configure API keys for LLM providers" ]
+        [ HH.text "Manage API keys for LLM providers. Keys are stored locally and never sent to third parties." ]
     , if state.loading
         then HH.div [ HP.class_ (H.ClassName "settings-loading") ] [ HH.text "Loading providers..." ]
         else HH.div [ HP.class_ (H.ClassName "provider-list") ]
@@ -148,18 +202,23 @@ renderProvider state provider =
           [ HH.div [ HP.class_ (H.ClassName "provider-info") ]
               [ HH.div [ HP.class_ (H.ClassName "provider-name") ]
                   [ HH.text provider.name ]
-              , HH.div [ HP.class_ (H.ClassName "provider-id") ]
-                  [ HH.text provider.id ]
+              , HH.div [ HP.class_ (H.ClassName "provider-meta") ]
+                  [ HH.span [ HP.class_ (H.ClassName "provider-id") ] [ HH.text provider.id ]
+                  , if connected && not (Array.null provider.models)
+                      then HH.span [ HP.class_ (H.ClassName "provider-model-count") ]
+                          [ HH.text $ show (Array.length provider.models) <> " models" ]
+                      else HH.text ""
+                  ]
               ]
-          , HH.div [ HP.class_ (H.ClassName "provider-status") ]
+          , HH.div [ HP.class_ (H.ClassName "provider-actions") ]
               [ HH.span [ HP.classes $ map H.ClassName $ [ "provider-badge" ] <> if connected then [ "connected" ] else [ "disconnected" ] ]
                   [ HH.text (if connected then "connected" else "no key") ]
+              , if connected
+                  then HH.button [ HP.classes [ H.ClassName "settings-btn", H.ClassName "settings-btn-danger" ], HE.onClick \_ -> RemoveProvider provider.id ]
+                      [ HH.text "Remove" ]
+                  else HH.button [ HP.classes [ H.ClassName "settings-btn", H.ClassName "settings-btn-primary" ], HE.onClick \_ -> ClickProvider provider.id ]
+                      [ HH.text "Add Key" ]
               ]
-          , if connected
-              then HH.button [ HP.classes [ H.ClassName "btn", H.ClassName "btn-error" ], HE.onClick \_ -> RemoveProvider provider.id ]
-                  [ HH.text "Remove" ]
-              else HH.button [ HP.classes [ H.ClassName "btn", H.ClassName "btn-accent" ], HE.onClick \_ -> ClickProvider provider.id ]
-                  [ HH.text "Add Key" ]
           ]
       , if isEditing
           then HH.div [ HP.class_ (H.ClassName "provider-key-form") ]
@@ -176,57 +235,91 @@ renderProvider state provider =
                       , HP.autofocus true
                       ]
                   , HH.button
-                      [ HP.classes [ H.ClassName "btn", H.ClassName "btn-accent" ]
+                      [ HP.classes [ H.ClassName "settings-btn", H.ClassName "settings-btn-primary" ]
                       , HE.onClick \_ -> SubmitKey
                       , HP.disabled (state.keyInput == "" || state.saving)
                       ]
                       [ HH.text (if state.saving then "Saving..." else "Save") ]
-                  , HH.button [ HP.class_ (H.ClassName "btn"), HE.onClick \_ -> CancelKeyInput ]
+                  , HH.button [ HP.class_ (H.ClassName "settings-btn"), HE.onClick \_ -> CancelKeyInput ]
                       [ HH.text "Cancel" ]
                   ]
               ]
           else HH.text ""
-      , if not (Array.null provider.models) && connected
-          then HH.div [ HP.class_ (H.ClassName "provider-models") ]
-              [ HH.div [ HP.class_ (H.ClassName "provider-models-label") ]
-                  [ HH.text $ show (Array.length provider.models) <> " models available" ]
-              ]
-          else HH.text ""
       ]
 
-renderGeneral :: forall m. State -> H.ComponentHTML Action () m
-renderGeneral state =
+-- Shortcuts section
+renderShortcuts :: forall m. H.ComponentHTML Action () m
+renderShortcuts =
   HH.div [ HP.class_ (H.ClassName "settings-section") ]
-    [ HH.div [ HP.class_ (H.ClassName "settings-section-desc") ]
-        [ HH.text "General configuration" ]
-    , HH.div [ HP.class_ (H.ClassName "settings-info-list") ]
-        [ infoRow "server" (state.config.baseUrl <> ":" <> show state.config.port)
-        , infoRow "directory" state.config.directory
-        , infoRow "connected providers" (show (Array.length state.connected))
-        , infoRow "total providers" (show (Array.length state.providers))
+    [ settingsGroup "Navigation"
+        [ shortcutRow "Command Palette" "Ctrl+K"
+        , shortcutRow "New Session" "Ctrl+N"
+        , shortcutRow "Toggle Sidebar" "Ctrl+B"
+        , shortcutRow "Toggle File Tree" "Ctrl+E"
         ]
-    , HH.div [ HP.class_ (H.ClassName "settings-hint") ]
-        [ HH.text "Edit ~/.config/opencode/config.json for advanced settings" ]
+    , settingsGroup "Session"
+        [ shortcutRow "Send Message" "Enter"
+        , shortcutRow "New Line" "Shift+Enter"
+        , shortcutRow "Abort / Close" "Escape"
+        ]
+    , settingsGroup "Prompt"
+        [ shortcutRow "Switch Model" "/model"
+        , shortcutRow "Switch Agent" "/agent"
+        , shortcutRow "Open Settings" "/settings"
+        , shortcutRow "Share Session" "/share"
+        ]
     ]
 
-infoRow :: forall w i. String -> String -> HH.HTML w i
+-- About section
+renderAbout :: forall m. State -> H.ComponentHTML Action () m
+renderAbout state =
+  HH.div [ HP.class_ (H.ClassName "settings-section") ]
+    [ settingsGroup "Application"
+        [ infoRow "Version" (if state.version /= "" then "v" <> state.version else "unknown")
+        , infoRow "Server" (state.config.baseUrl <> ":" <> show state.config.port)
+        , infoRow "UI" "weapon-ui (PureScript/Halogen)"
+        ]
+    , settingsGroup "Statistics"
+        [ infoRow "Providers" (show (Array.length state.providers))
+        , infoRow "Connected" (show (Array.length state.connected))
+        , infoRow "Models" (show (Array.foldl (\acc p -> acc + Array.length p.models) 0 state.providers))
+        ]
+    ]
+
+-- Shared helpers
+settingsGroup :: forall m. String -> Array (H.ComponentHTML Action () m) -> H.ComponentHTML Action () m
+settingsGroup label rows =
+  HH.div [ HP.class_ (H.ClassName "settings-group") ]
+    [ HH.div [ HP.class_ (H.ClassName "settings-group-label") ] [ HH.text label ]
+    , HH.div [ HP.class_ (H.ClassName "settings-group-rows") ] rows
+    ]
+
+infoRow :: forall m. String -> String -> H.ComponentHTML Action () m
 infoRow label value =
-  HH.div [ HP.class_ (H.ClassName "settings-info-row") ]
-    [ HH.span [ HP.class_ (H.ClassName "settings-info-label") ] [ HH.text label ]
-    , HH.span [ HP.class_ (H.ClassName "settings-info-value") ] [ HH.text value ]
+  HH.div [ HP.class_ (H.ClassName "settings-row") ]
+    [ HH.span [ HP.class_ (H.ClassName "settings-row-label") ] [ HH.text label ]
+    , HH.span [ HP.class_ (H.ClassName "settings-row-value") ] [ HH.text value ]
     ]
 
+shortcutRow :: forall m. String -> String -> H.ComponentHTML Action () m
+shortcutRow label keys =
+  HH.div [ HP.class_ (H.ClassName "settings-row") ]
+    [ HH.span [ HP.class_ (H.ClassName "settings-row-label") ] [ HH.text label ]
+    , HH.span [ HP.class_ (H.ClassName "settings-row-kbd") ] [ HH.kbd [] [ HH.text keys ] ]
+    ]
+
+-- Action handler
 handleAction :: forall m. MonadAff m => Action -> H.HalogenM State Action () Output m Unit
 handleAction = case _ of
   Receive input -> do
-    H.modify_ _ { open = input.open, config = input.config }
+    H.modify_ _ { open = input.open, config = input.config, version = input.version }
     if input.open then handleAction Load else pure unit
   Load -> do
     H.modify_ _ { loading = true, message = Nothing, editing = Nothing, keyInput = "" }
     state <- H.get
     result <- liftAff $ Client.listProviders state.config
     case result of
-      Left _ -> H.modify_ _ { loading = false, message = Just { text: "failed to load providers", error: true } }
+      Left _ -> H.modify_ _ { loading = false, message = Just { text: "Failed to load providers", error: true } }
       Right json -> do
         let parsed = parseProviderResponse json
         H.modify_ _ { providers = parsed.providers, connected = parsed.connected, loading = false }
@@ -242,7 +335,7 @@ handleAction = case _ of
         state <- H.get
         if state.keyInput /= "" then handleAction SubmitKey else pure unit
     | otherwise -> pure unit
-  SwitchTab tab -> H.modify_ _ { tab = tab, editing = Nothing, keyInput = "", message = Nothing }
+  SwitchSection section -> H.modify_ _ { section = section, editing = Nothing, keyInput = "", message = Nothing }
   ClickProvider pid -> H.modify_ _ { editing = Just pid, keyInput = "", message = Nothing }
   UpdateKeyInput val -> H.modify_ _ { keyInput = val }
   SubmitKey -> do
@@ -253,7 +346,7 @@ handleAction = case _ of
         H.modify_ _ { saving = true }
         result <- liftAff $ Client.setAuth state.config pid state.keyInput
         case result of
-          Left _ -> H.modify_ _ { saving = false, message = Just { text: "failed to save key for " <> pid, error: true } }
+          Left _ -> H.modify_ _ { saving = false, message = Just { text: "Failed to save key for " <> pid, error: true } }
           Right _ -> do
             H.modify_ _ { saving = false, editing = Nothing, keyInput = "", message = Just { text: pid <> " connected", error: false } }
             handleAction Load
@@ -262,7 +355,7 @@ handleAction = case _ of
     state <- H.get
     result <- liftAff $ Client.removeAuth state.config pid
     case result of
-      Left _ -> H.modify_ _ { message = Just { text: "failed to remove " <> pid, error: true } }
+      Left _ -> H.modify_ _ { message = Just { text: "Failed to remove " <> pid, error: true } }
       Right _ -> do
         H.modify_ _ { message = Just { text: pid <> " disconnected", error: false } }
         handleAction Load
