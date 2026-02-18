@@ -401,6 +401,14 @@ handleAction = case _ of
     case savedAgent of
       Just a -> H.modify_ _ { selectedAgent = a }
       Nothing -> pure unit
+    savedSidebar <- liftEffect $ Storage.get "sidebarVisible"
+    savedFileTree <- liftEffect $ Storage.get "fileTreeOpen"
+    case savedSidebar of
+      Just "false" -> H.modify_ _ { sidebarVisible = false }
+      _ -> pure unit
+    case savedFileTree of
+      Just "false" -> H.modify_ _ { fileTreeOpen = false }
+      _ -> pure unit
     H.modify_ _ { connection = Connecting }
     es <- liftAff $ WS.connect { baseUrl: fresh.config.baseUrl, port: fresh.config.port } (Just fresh.directory)
     H.modify_ _ { eventSource = Just es }
@@ -733,9 +741,15 @@ handleAction = case _ of
           }
 
   DismissError -> H.modify_ \s -> s { errors = Array.drop 1 s.errors }
-  ToggleFileTree -> H.modify_ \s -> s { fileTreeOpen = not s.fileTreeOpen }
+  ToggleFileTree -> do
+    H.modify_ \s -> s { fileTreeOpen = not s.fileTreeOpen }
+    state <- H.get
+    liftEffect $ Storage.set "fileTreeOpen" (if state.fileTreeOpen then "true" else "false")
   TogglePalette -> H.modify_ \s -> s { paletteOpen = not s.paletteOpen }
-  ToggleSidebar -> H.modify_ \s -> s { sidebarVisible = not s.sidebarVisible }
+  ToggleSidebar -> do
+    H.modify_ \s -> s { sidebarVisible = not s.sidebarVisible }
+    state <- H.get
+    liftEffect $ Storage.set "sidebarVisible" (if state.sidebarVisible then "true" else "false")
   where
   loadMessages sid = do
     state <- H.get
