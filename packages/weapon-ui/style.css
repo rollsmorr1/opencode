@@ -1624,18 +1624,19 @@ details[open] > summary .expand-chevron {
   position: absolute;
   top: -6px;
   right: -6px;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  color: var(--fg-muted);
+  border: 1px solid var(--gray-6);
+  background: var(--gray-3);
+  color: var(--fg);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   opacity: 0;
   transition: all var(--transition);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
 .attachment-thumb:hover .attachment-remove {
