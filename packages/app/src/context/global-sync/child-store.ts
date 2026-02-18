@@ -1,4 +1,13 @@
-import { createRoot, createEffect, getOwner, onCleanup, runWithOwner, type Accessor, type Owner } from "solid-js"
+import {
+  createRoot,
+  createEffect,
+  getOwner,
+  onCleanup,
+  runWithOwner,
+  untrack,
+  type Accessor,
+  type Owner,
+} from "solid-js"
 import { createStore, type SetStoreFunction, type Store } from "solid-js/store"
 import { Persist, persisted } from "@/utils/persist"
 import type { VcsInfo } from "@weapon-ai/sdk/v2/client"
@@ -6,6 +15,8 @@ import {
   DIR_IDLE_TTL_MS,
   MAX_DIR_STORES,
   type ChildOptions,
+  type ChildSessionCache,
+  type ChildSessionData,
   type DirState,
   type IconCache,
   type MetaCache,
@@ -28,6 +39,7 @@ export function createChildStoreManager(input: {
   const vcsCache = new Map<string, VcsCache>()
   const metaCache = new Map<string, MetaCache>()
   const iconCache = new Map<string, IconCache>()
+  const childSessionCache = new Map<string, ChildSessionCache>()
   const lifecycle = new Map<string, DirState>()
   const pins = new Map<string, number>()
   const ownerPins = new WeakMap<object, Set<string>>()
@@ -94,6 +106,7 @@ export function createChildStoreManager(input: {
     vcsCache.delete(directory)
     metaCache.delete(directory)
     iconCache.delete(directory)
+    childSessionCache.delete(directory)
     lifecycle.delete(directory)
     const dispose = disposers.get(directory)
     if (dispose) {
@@ -156,6 +169,21 @@ export function createChildStoreManager(input: {
       if (!icon) throw new Error("Failed to create persisted project icon")
       iconCache.set(directory, { store: icon[0], setStore: icon[1], ready: icon[3] })
 
+      const childSessions = runWithOwner(input.owner, () =>
+        persisted(
+          Persist.workspace(directory, "childSessions", ["childSessions.v1"]),
+          createStore({ value: { message: {}, part: {} } as ChildSessionData }),
+        ),
+      )
+      if (!childSessions) throw new Error("Failed to create persisted child session cache")
+      const childSessionsStore = childSessions[0]
+      const childSessionsReady = childSessions[3]
+      childSessionCache.set(directory, {
+        store: childSessionsStore,
+        setStore: childSessions[1],
+        ready: childSessionsReady,
+      })
+
       const init = () =>
         createRoot((dispose) => {
           const child = createStore<State>({
@@ -178,8 +206,8 @@ export function createChildStoreManager(input: {
             lsp: [],
             vcs: vcsStore.value,
             limit: 5,
-            message: {},
-            part: {},
+            message: childSessionsStore.value.message,
+            part: childSessionsStore.value.part,
           })
           children[directory] = child
           disposers.set(directory, dispose)
@@ -195,6 +223,20 @@ export function createChildStoreManager(input: {
           })
           createEffect(() => {
             child[1]("icon", icon[0].value)
+          })
+          // Hydrate child session data from cache (for async storage on desktop)
+          createEffect(() => {
+            if (!childSessionsReady()) return
+            const cached = untrack(() => childSessionsStore.value)
+            if (!cached) return
+            const store = untrack(() => child[0])
+            // Only hydrate if store is empty but cache has data
+            if (Object.keys(store.message).length === 0 && Object.keys(cached.message).length > 0) {
+              child[1]("message", cached.message)
+            }
+            if (Object.keys(store.part).length === 0 && Object.keys(cached.part).length > 0) {
+              child[1]("part", cached.part)
+            }
           })
         })
 
@@ -258,5 +300,6 @@ export function createChildStoreManager(input: {
     vcsCache,
     metaCache,
     iconCache,
+    childSessionCache,
   }
 }

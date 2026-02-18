@@ -29,6 +29,7 @@
     margin-top: 2rem;
     margin-bottom: 0.75rem;
     line-height: var(--line-height-large);
+    /* Testing smooth animations */
   }
 
   /* Emphasis & Strong: Neutral strong color */
@@ -154,6 +155,7 @@
     margin-top: 2rem;
     margin-bottom: 2rem;
     overflow: auto;
+    max-height: 400px;
 
     scrollbar-width: none;
     &::-webkit-scrollbar {

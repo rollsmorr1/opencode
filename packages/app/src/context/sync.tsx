@@ -150,6 +150,7 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       setStore: Setter
       sessionID: string
       limit: number
+      isChildSession?: boolean
     }) => {
       const key = keyFor(input.directory, input.sessionID)
       if (meta.loading[key]) return
@@ -165,6 +166,16 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
             setMeta("limit", key, input.limit)
             setMeta("complete", key, next.complete)
           })
+          // Persist child session data
+          if (input.isChildSession) {
+            const cache = globalSync.childSessionCache(input.directory)
+            if (cache) {
+              cache.setStore("value", "message", input.sessionID, next.session)
+              for (const message of next.part) {
+                cache.setStore("value", "part", message.id, message.part)
+              }
+            }
+          }
         })
         .finally(() => {
           setMeta("loading", key, false)
@@ -229,10 +240,9 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
           const client = sdk.client
           const [store, setStore] = globalSync.child(directory)
           const key = keyFor(directory, sessionID)
-          const hasSession = (() => {
-            const match = Binary.search(store.session, sessionID, (s) => s.id)
-            return match.found
-          })()
+          const sessionMatch = Binary.search(store.session, sessionID, (s) => s.id)
+          const hasSession = sessionMatch.found
+          const isChildSession = hasSession && !!store.session[sessionMatch.index].parentID
 
           const hasMessages = store.message[sessionID] !== undefined
           const hydrated = meta.limit[key] !== undefined
@@ -241,11 +251,13 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
           const count = store.message[sessionID]?.length ?? 0
           const limit = hydrated ? (meta.limit[key] ?? messagePageSize) : limitFor(count)
 
+          let resolvedIsChildSession = isChildSession
           const sessionReq = hasSession
             ? Promise.resolve()
             : retry(() => client.session.get({ sessionID })).then((session) => {
                 const data = session.data
                 if (!data) return
+                resolvedIsChildSession = !!data.parentID
                 setStore(
                   "session",
                   produce((draft) => {
@@ -259,18 +271,21 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
                 )
               })
 
-          const messagesReq =
-            hasMessages && hydrated
-              ? Promise.resolve()
-              : loadMessages({
-                  directory,
-                  client,
-                  setStore,
-                  sessionID,
-                  limit,
-                })
+          const messagesReq = async () => {
+            // Wait for session to be fetched first to determine if it's a child session
+            await sessionReq
+            if (hasMessages && hydrated) return
+            await loadMessages({
+              directory,
+              client,
+              setStore,
+              sessionID,
+              limit,
+              isChildSession: resolvedIsChildSession,
+            })
+          }
 
-          return runInflight(inflight, key, () => Promise.all([sessionReq, messagesReq]).then(() => {}))
+          return runInflight(inflight, key, messagesReq)
         },
         async diff(sessionID: string) {
           const directory = sdk.directory

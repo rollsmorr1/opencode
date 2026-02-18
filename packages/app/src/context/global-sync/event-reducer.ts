@@ -11,7 +11,7 @@ import type {
   SessionStatus,
   Todo,
 } from "@weapon-ai/sdk/v2/client"
-import type { State, VcsCache } from "./types"
+import type { ChildSessionCache, State, VcsCache } from "./types"
 import { trimSessions } from "./session-trim"
 
 export function applyGlobalEvent(input: {
@@ -69,6 +69,22 @@ function cleanupSessionCaches(store: Store<State>, setStore: SetStoreFunction<St
   )
 }
 
+function isChildSession(store: Store<State>, sessionID: string) {
+  const result = Binary.search(store.session, sessionID, (s) => s.id)
+  if (!result.found) return false
+  return !!store.session[result.index].parentID
+}
+
+function findSessionForMessage(store: Store<State>, messageID: string) {
+  for (const sessionID of Object.keys(store.message)) {
+    const messages = store.message[sessionID]
+    if (!messages) continue
+    const result = Binary.search(messages, messageID, (m) => m.id)
+    if (result.found) return sessionID
+  }
+  return undefined
+}
+
 export function applyDirectoryEvent(input: {
   event: { type: string; properties?: unknown }
   store: Store<State>
@@ -77,6 +93,7 @@ export function applyDirectoryEvent(input: {
   directory: string
   loadLsp: () => void
   vcsCache?: VcsCache
+  childSessionCache?: ChildSessionCache
 }) {
   const event = input.event
   switch (event.type) {
@@ -161,24 +178,30 @@ export function applyDirectoryEvent(input: {
       const messages = input.store.message[info.sessionID]
       if (!messages) {
         input.setStore("message", info.sessionID, [info])
-        break
+      } else {
+        const result = Binary.search(messages, info.id, (m) => m.id)
+        if (result.found) {
+          input.setStore("message", info.sessionID, result.index, reconcile(info))
+        } else {
+          input.setStore(
+            "message",
+            info.sessionID,
+            produce((draft) => {
+              draft.splice(result.index, 0, info)
+            }),
+          )
+        }
       }
-      const result = Binary.search(messages, info.id, (m) => m.id)
-      if (result.found) {
-        input.setStore("message", info.sessionID, result.index, reconcile(info))
-        break
+      // Persist child session messages
+      if (input.childSessionCache && isChildSession(input.store, info.sessionID)) {
+        const updatedMessages = input.store.message[info.sessionID] ?? []
+        input.childSessionCache.setStore("value", "message", info.sessionID, [...updatedMessages])
       }
-      input.setStore(
-        "message",
-        info.sessionID,
-        produce((draft) => {
-          draft.splice(result.index, 0, info)
-        }),
-      )
       break
     }
     case "message.removed": {
       const props = event.properties as { sessionID: string; messageID: string }
+      const wasChildSession = isChildSession(input.store, props.sessionID)
       input.setStore(
         produce((draft) => {
           const messages = draft.message[props.sessionID]
@@ -189,6 +212,20 @@ export function applyDirectoryEvent(input: {
           delete draft.part[props.messageID]
         }),
       )
+      // Persist child session data removal
+      if (input.childSessionCache && wasChildSession) {
+        input.childSessionCache.setStore(
+          "value",
+          produce((draft) => {
+            const messages = draft.message[props.sessionID]
+            if (messages) {
+              const result = Binary.search(messages, props.messageID, (m) => m.id)
+              if (result.found) messages.splice(result.index, 1)
+            }
+            delete draft.part[props.messageID]
+          }),
+        )
+      }
       break
     }
     case "message.part.updated": {
@@ -196,20 +233,28 @@ export function applyDirectoryEvent(input: {
       const parts = input.store.part[part.messageID]
       if (!parts) {
         input.setStore("part", part.messageID, [part])
-        break
+      } else {
+        const result = Binary.search(parts, part.id, (p) => p.id)
+        if (result.found) {
+          input.setStore("part", part.messageID, result.index, reconcile(part))
+        } else {
+          input.setStore(
+            "part",
+            part.messageID,
+            produce((draft) => {
+              draft.splice(result.index, 0, part)
+            }),
+          )
+        }
       }
-      const result = Binary.search(parts, part.id, (p) => p.id)
-      if (result.found) {
-        input.setStore("part", part.messageID, result.index, reconcile(part))
-        break
+      // Persist child session parts - find the session for this message
+      if (input.childSessionCache) {
+        const sessionID = findSessionForMessage(input.store, part.messageID)
+        if (sessionID && isChildSession(input.store, sessionID)) {
+          const updatedParts = input.store.part[part.messageID] ?? []
+          input.childSessionCache.setStore("value", "part", part.messageID, [...updatedParts])
+        }
       }
-      input.setStore(
-        "part",
-        part.messageID,
-        produce((draft) => {
-          draft.splice(result.index, 0, part)
-        }),
-      )
       break
     }
     case "message.part.removed": {
@@ -218,6 +263,9 @@ export function applyDirectoryEvent(input: {
       if (!parts) break
       const result = Binary.search(parts, props.partID, (p) => p.id)
       if (result.found) {
+        // Check if this is a child session before removal
+        const sessionID = findSessionForMessage(input.store, props.messageID)
+        const wasChildSession = sessionID ? isChildSession(input.store, sessionID) : false
         input.setStore(
           produce((draft) => {
             const list = draft.part[props.messageID]
@@ -228,6 +276,21 @@ export function applyDirectoryEvent(input: {
             if (list.length === 0) delete draft.part[props.messageID]
           }),
         )
+        // Persist child session part removal
+        if (input.childSessionCache && wasChildSession) {
+          input.childSessionCache.setStore(
+            "value",
+            "part",
+            produce((draft) => {
+              const list = draft[props.messageID]
+              if (!list) return
+              const next = Binary.search(list, props.partID, (p) => p.id)
+              if (!next.found) return
+              list.splice(next.index, 1)
+              if (list.length === 0) delete draft[props.messageID]
+            }),
+          )
+        }
       }
       break
     }

@@ -86,6 +86,17 @@ export type IconCache = {
   ready: Accessor<boolean>
 }
 
+export type ChildSessionData = {
+  message: { [sessionID: string]: Message[] }
+  part: { [messageID: string]: Part[] }
+}
+
+export type ChildSessionCache = {
+  store: Store<{ value: ChildSessionData }>
+  setStore: SetStoreFunction<{ value: ChildSessionData }>
+  ready: Accessor<boolean>
+}
+
 export type ChildOptions = {
   bootstrap?: boolean
 }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { Message, Part, PermissionRequest, Project, QuestionRequest, Session } from "@weapon-ai/sdk/v2/client"
 import { createStore } from "solid-js/store"
-import type { State } from "./types"
+import type { ChildSessionData, State } from "./types"
 import { applyDirectoryEvent, applyGlobalEvent } from "./event-reducer"
 
 const rootSession = (input: { id: string; parentID?: string; archived?: number }) =>
@@ -477,5 +477,134 @@ describe("applyDirectoryEvent", () => {
 
     expect(pushes).toEqual(["/tmp"])
     expect(lspLoads).toBe(1)
+  })
+
+  test("persists child session messages to cache when message.updated", () => {
+    const parentSession = rootSession({ id: "ses_1" })
+    const childSession = rootSession({ id: "ses_2", parentID: "ses_1" })
+    const [store, setStore] = createStore(
+      baseState({
+        session: [parentSession, childSession],
+      }),
+    )
+    const [cacheStore, setCacheStore] = createStore<{ value: ChildSessionData }>({
+      value: { message: {}, part: {} },
+    })
+
+    applyDirectoryEvent({
+      event: { type: "message.updated", properties: { info: userMessage("msg_1", "ses_2") } },
+      store,
+      setStore,
+      push() {},
+      directory: "/tmp",
+      loadLsp() {},
+      childSessionCache: {
+        store: cacheStore,
+        setStore: setCacheStore,
+        ready: () => true,
+      },
+    })
+
+    expect(store.message["ses_2"]?.map((x) => x.id)).toEqual(["msg_1"])
+    expect(cacheStore.value.message["ses_2"]?.map((x) => x.id)).toEqual(["msg_1"])
+  })
+
+  test("does not persist root session messages to cache", () => {
+    const parentSession = rootSession({ id: "ses_1" })
+    const [store, setStore] = createStore(
+      baseState({
+        session: [parentSession],
+      }),
+    )
+    const [cacheStore, setCacheStore] = createStore<{ value: ChildSessionData }>({
+      value: { message: {}, part: {} },
+    })
+
+    applyDirectoryEvent({
+      event: { type: "message.updated", properties: { info: userMessage("msg_1", "ses_1") } },
+      store,
+      setStore,
+      push() {},
+      directory: "/tmp",
+      loadLsp() {},
+      childSessionCache: {
+        store: cacheStore,
+        setStore: setCacheStore,
+        ready: () => true,
+      },
+    })
+
+    expect(store.message["ses_1"]?.map((x) => x.id)).toEqual(["msg_1"])
+    expect(cacheStore.value.message["ses_1"]).toBeUndefined()
+  })
+
+  test("persists child session parts to cache when message.part.updated", () => {
+    const parentSession = rootSession({ id: "ses_1" })
+    const childSession = rootSession({ id: "ses_2", parentID: "ses_1" })
+    const message = userMessage("msg_1", "ses_2")
+    const [store, setStore] = createStore(
+      baseState({
+        session: [parentSession, childSession],
+        message: { ses_2: [message] },
+      }),
+    )
+    const [cacheStore, setCacheStore] = createStore<{ value: ChildSessionData }>({
+      value: { message: {}, part: {} },
+    })
+
+    applyDirectoryEvent({
+      event: { type: "message.part.updated", properties: { part: textPart("prt_1", "ses_2", "msg_1") } },
+      store,
+      setStore,
+      push() {},
+      directory: "/tmp",
+      loadLsp() {},
+      childSessionCache: {
+        store: cacheStore,
+        setStore: setCacheStore,
+        ready: () => true,
+      },
+    })
+
+    expect(store.part["msg_1"]?.map((x) => x.id)).toEqual(["prt_1"])
+    expect(cacheStore.value.part["msg_1"]?.map((x) => x.id)).toEqual(["prt_1"])
+  })
+
+  test("removes child session message from cache when message.removed", () => {
+    const parentSession = rootSession({ id: "ses_1" })
+    const childSession = rootSession({ id: "ses_2", parentID: "ses_1" })
+    const message = userMessage("msg_1", "ses_2")
+    const [store, setStore] = createStore(
+      baseState({
+        session: [parentSession, childSession],
+        message: { ses_2: [message] },
+        part: { msg_1: [textPart("prt_1", "ses_2", "msg_1")] },
+      }),
+    )
+    const [cacheStore, setCacheStore] = createStore<{ value: ChildSessionData }>({
+      value: {
+        message: { ses_2: [message] },
+        part: { msg_1: [textPart("prt_1", "ses_2", "msg_1")] },
+      },
+    })
+
+    applyDirectoryEvent({
+      event: { type: "message.removed", properties: { sessionID: "ses_2", messageID: "msg_1" } },
+      store,
+      setStore,
+      push() {},
+      directory: "/tmp",
+      loadLsp() {},
+      childSessionCache: {
+        store: cacheStore,
+        setStore: setCacheStore,
+        ready: () => true,
+      },
+    })
+
+    expect(store.message["ses_2"]).toEqual([])
+    expect(store.part["msg_1"]).toBeUndefined()
+    expect(cacheStore.value.message["ses_2"]).toEqual([])
+    expect(cacheStore.value.part["msg_1"]).toBeUndefined()
   })
 })

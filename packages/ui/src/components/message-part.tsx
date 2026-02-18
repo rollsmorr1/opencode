@@ -1110,6 +1110,8 @@ ToolRegistry.register({
       <BasicTool
         {...props}
         icon="code-lines"
+        defaultOpen={true}
+        locked={true}
         trigger={
           <div data-component="edit-trigger">
             <div data-slot="message-part-title-area">
@@ -1163,6 +1165,8 @@ ToolRegistry.register({
       <BasicTool
         {...props}
         icon="code-lines"
+        defaultOpen={true}
+        locked={true}
         trigger={
           <div data-component="write-trigger">
             <div data-slot="message-part-title-area">

@@ -7,6 +7,8 @@
   transition: background-color 0.15s ease;
   border-radius: var(--radius-md);
   overflow: clip;
+  /* Improved smooth rendering */
+}
 
   [data-slot="collapsible-trigger"] {
     width: 100%;
@@ -50,11 +52,7 @@
 
   [data-slot="collapsible-content"] {
     overflow: hidden;
-    /* animation: slideUp 250ms ease-out; */
-
-    /* &[data-expanded] { */
-    /*   animation: slideDown 250ms ease-out; */
-    /* } */
+    animation: collapsibleFadeIn 0.15s ease-out;
   }
 
   &[data-variant="ghost"] {
@@ -101,5 +99,14 @@
   }
   to {
     height: 0;
+  }
+}
+
+@keyframes collapsibleFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }

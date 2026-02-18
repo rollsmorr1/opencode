@@ -284,6 +284,7 @@ function createGlobalSync() {
       setStore,
       push: queue.push,
       vcsCache: children.vcsCache.get(directory),
+      childSessionCache: children.childSessionCache.get(directory),
       loadLsp: () => {
         sdkFor(directory)
           .lsp.status()
@@ -350,6 +351,7 @@ function createGlobalSync() {
       return globalStore.error
     },
     child: children.child,
+    childSessionCache: (directory: string) => children.childSessionCache.get(directory),
     bootstrap,
     updateConfig,
     project: projectApi,
