@@ -7,7 +7,7 @@ import Data.Argonaut.Core (toObject)
 import Foreign.Object as Object
 import Data.Array as Array
 import Data.Either (Either(..))
-import Data.Foldable (foldMap, for_)
+import Data.Foldable (for_)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Tuple (Tuple(..))
@@ -79,9 +79,10 @@ type State =
   , sessions :: Array Session
   , active :: Maybe SessionId
   , messages :: Map.Map MessageId MessageWithParts
+  , sessionIndex :: Map.Map SessionId (Array MessageId)
   , cachedActiveMessages :: Array MessageWithParts
-  , permissions :: Array PermissionRequest
-  , questions :: Array Question
+  , permissions :: Map.Map SessionId (Array PermissionRequest)
+  , questions :: Map.Map SessionId (Array Question)
   , sessionStatus :: Map.Map SessionId String
   , todos :: Map.Map SessionId (Array Todo)
   , diffs :: Map.Map SessionId (Array FileDiff)
@@ -151,20 +152,27 @@ _rightPanel = Proxy :: Proxy "rightPanel"
 _infoPanel = Proxy :: Proxy "infoPanel"
 _footer = Proxy :: Proxy "footer"
 
--- Helper to compute active messages for the current session
-computeActiveMessages :: Maybe SessionId -> Map.Map MessageId MessageWithParts -> Array MessageWithParts
-computeActiveMessages Nothing _ = []
-computeActiveMessages (Just sid) messages =
-  Array.sortBy (\a b -> compare a.info.time.created b.info.time.created)
-    $ Array.filter (\m -> m.info.sessionID == sid)
-    $ foldMap (\(Tuple _ v) -> [v]) (Map.toUnfoldable messages :: Array (Tuple MessageId MessageWithParts))
+computeActiveMessages :: Maybe SessionId -> Map.Map SessionId (Array MessageId) -> Map.Map MessageId MessageWithParts -> Array MessageWithParts
+computeActiveMessages Nothing _ _ = []
+computeActiveMessages (Just sid) index messages =
+  let ids = fromMaybe [] (Map.lookup sid index)
+  in Array.sortBy (\a b -> compare a.info.time.created b.info.time.created)
+    $ Array.mapMaybe (\mid -> Map.lookup mid messages) ids
 
--- Helper to refresh cached active messages after state update
 refreshActiveMessages :: forall o m. H.HalogenM State Action Slots o m Unit
 refreshActiveMessages = do
   state <- H.get
-  let newCached = computeActiveMessages state.active state.messages
+  let newCached = computeActiveMessages state.active state.sessionIndex state.messages
   H.modify_ _ { cachedActiveMessages = newCached }
+
+indexMessage :: MessageId -> SessionId -> Map.Map SessionId (Array MessageId) -> Map.Map SessionId (Array MessageId)
+indexMessage mid sid index =
+  let existing = fromMaybe [] (Map.lookup sid index)
+  in if Array.any (_ == mid) existing then index
+     else Map.insert sid (Array.snoc existing mid) index
+
+unindexMessage :: MessageId -> Map.Map SessionId (Array MessageId) -> Map.Map SessionId (Array MessageId)
+unindexMessage mid index = map (Array.filter (_ /= mid)) index
 
 component :: forall q i o m. MonadAff m => H.Component q i o m
 component = H.mkComponent
@@ -175,9 +183,10 @@ component = H.mkComponent
       , sessions: []
       , active: Nothing
       , messages: Map.empty
+      , sessionIndex: Map.empty
       , cachedActiveMessages: []
-      , permissions: []
-      , questions: []
+      , permissions: Map.empty
+      , questions: Map.empty
       , sessionStatus: Map.empty
       , todos: Map.empty
       , diffs: Map.empty
@@ -266,14 +275,12 @@ render state =
                   , HH.div [ HP.class_ (H.ClassName "session-empty-path") ] [ HH.text state.directory ]
                   ]
                 else HH.text ""
+            , if Array.null activePerms then HH.text ""
+              else HH.slot _permission unit Permission.component activePerms HandlePermission
+            , if Array.null activeQuestions then HH.text ""
+              else HH.slot _question unit Question.component activeQuestions HandleQuestion
             , HH.slot _prompt unit Prompt.component promptInput HandlePrompt
             ]
-    , case Array.head state.permissions of
-        Nothing -> HH.text ""
-        Just _ -> HH.slot _permission unit Permission.component state.permissions HandlePermission
-    , case Array.head state.questions of
-        Nothing -> HH.text ""
-        Just _ -> HH.slot _question unit Question.component state.questions HandleQuestion
     , case Array.head state.errors of
         Nothing -> HH.text ""
         Just err -> HH.div [ HP.class_ (H.ClassName "error-toast") ]
@@ -288,6 +295,15 @@ render state =
         { open: showTree
         , config: state.config
         , diffs: fromMaybe [] (state.active >>= \sid -> Map.lookup sid state.diffs)
+        , tokens: state.tokens
+        , cost: state.cost
+        , turnCost: state.turnCost
+        , model: case state.selectedModel of
+            Just m -> m.providerID <> "/" <> m.modelID
+            Nothing -> ""
+        , agent: state.selectedAgent
+        , directory: state.directory
+        , messages: state.cachedActiveMessages # map \m -> { role: m.info.role, parts: m.parts # map \p -> { part: p.part } }
         } HandleRightPanel
     , HH.slot _palette unit Palette.component { open: state.paletteOpen } HandlePalette
     , HH.slot _modelSelector unit ModelSelector.component
@@ -308,13 +324,11 @@ render state =
         (Array.filter (\s -> s.parentID == Nothing) state.sessions)
     , active: state.active
     , status: state.sessionStatus
-    , todos: case state.active of
-        Nothing -> []
-        Just sid -> fromMaybe [] (Map.lookup sid state.todos)
     }
   threadInput =
     { messages: activeMessages
     , allMessages: state.messages
+    , sessionIndex: state.sessionIndex
     , sessionStatus: state.sessionStatus
     , active: state.active
     , status: case state.active of
@@ -331,6 +345,7 @@ render state =
         Nothing -> "default"
     , agent: state.selectedAgent
     , tokens: state.tokens
+    , config: state.config
     }
   footerInput =
     { connection: case state.connection of
@@ -344,9 +359,15 @@ render state =
     , cost: state.cost
     , turnCost: state.turnCost
     , mode: if state.mode == "" then Data.String.toUpper state.selectedAgent else state.mode
-    , permissions: Array.length state.permissions
+    , permissions: Array.length activePerms
     , directory: state.directory
     }
+  activePerms = case state.active of
+    Nothing -> []
+    Just sid -> fromMaybe [] (Map.lookup sid state.permissions)
+  activeQuestions = case state.active of
+    Nothing -> []
+    Just sid -> fromMaybe [] (Map.lookup sid state.questions)
   activeMessages = state.cachedActiveMessages
 
 handleAction :: forall o m. MonadAff m => Action -> H.HalogenM State Action Slots o m Unit
@@ -486,6 +507,11 @@ handleAction = case _ of
         { errors = Array.take 10 $ Array.cons { sessionID: r.sessionID, error: stringify r.error } s.errors }
 
     MessageUpdated r -> do
+      state <- H.get
+      let prev = case Map.lookup r.info.id state.messages of
+            Just m -> fromMaybe 0.0 m.info.cost
+            Nothing -> 0.0
+          delta = fromMaybe 0.0 r.info.cost - prev
       H.modify_ \s -> s
         { messages = Map.alter
             (\existing -> Just $ case existing of
@@ -494,12 +520,9 @@ handleAction = case _ of
             )
             r.info.id
             s.messages
-        , cost = case r.info.cost of
-            Just c -> s.cost + c
-            Nothing -> s.cost
-        , turnCost = case r.info.cost of
-            Just c -> s.turnCost + c
-            Nothing -> s.turnCost
+        , sessionIndex = indexMessage r.info.id r.info.sessionID s.sessionIndex
+        , cost = s.cost + delta
+        , turnCost = s.turnCost + delta
         , tokens = case r.info.tokens of
             Just t -> Just t
             Nothing -> s.tokens
@@ -510,18 +533,32 @@ handleAction = case _ of
       refreshActiveMessages
 
     MessageRemoved r -> do
-      H.modify_ \s -> s { messages = Map.delete r.messageID s.messages }
+      H.modify_ \s -> s
+        { messages = Map.delete r.messageID s.messages
+        , sessionIndex = unindexMessage r.messageID s.sessionIndex
+        }
       refreshActiveMessages
 
     MessagePartUpdated r -> do
-      -- For TextPart streaming, we update DOM directly and skip state update to avoid re-renders
+      liftEffect $ streamPartToDOM r.partId r.part
       case r.part of
         TextPart _ -> do
-          liftEffect $ Console.log "TextPart update (no re-render)"
-          liftEffect $ streamPartToDOM r.partId r.part
+          state <- H.get
+          let exists = case Map.lookup r.messageID state.messages of
+                Just m -> Array.any (\e -> e.id == r.partId) m.parts
+                Nothing -> false
+          when (not exists) do
+            H.modify_ \s -> s
+              { messages = Map.alter
+                  (\existing -> case existing of
+                    Nothing -> Nothing
+                    Just m -> Just m { parts = upsertPartById r.partId r.part m.parts }
+                  )
+                  r.messageID
+                  s.messages
+              }
+            refreshActiveMessages
         _ -> do
-          liftEffect $ Console.log "Non-text part update (triggering re-render)"
-          liftEffect $ streamPartToDOM r.partId r.part
           H.modify_ \s -> s
             { messages = Map.alter
                 (\existing -> case existing of
@@ -533,22 +570,42 @@ handleAction = case _ of
             }
           refreshActiveMessages
 
-    MessagePartRemoved _ -> pure unit
+    MessagePartRemoved r -> do
+      H.modify_ \s -> s
+        { messages = Map.alter
+            (\existing -> case existing of
+              Nothing -> Nothing
+              Just m -> Just m { parts = fromMaybe m.parts (Array.deleteAt r.partIndex m.parts) }
+            )
+            r.messageID
+            s.messages
+        }
+      refreshActiveMessages
 
     PermissionAsked r ->
-      H.modify_ \s -> s { permissions = s.permissions <> r.permissions }
+      H.modify_ \s -> s
+        { permissions = Map.alter
+            (\existing -> Just $ fromMaybe [] existing <> r.permissions)
+            r.sessionID
+            s.permissions
+        }
 
-    PermissionReplied _ ->
-      H.modify_ _ { permissions = [] }
+    PermissionReplied r ->
+      H.modify_ \s -> s { permissions = Map.delete r.sessionID s.permissions }
 
     QuestionAsked r ->
-      H.modify_ \s -> s { questions = Array.snoc s.questions r.question }
+      H.modify_ \s -> s
+        { questions = Map.alter
+            (\existing -> Just $ Array.snoc (fromMaybe [] existing) r.question)
+            r.sessionID
+            s.questions
+        }
 
-    QuestionReplied _ ->
-      H.modify_ _ { questions = [] }
+    QuestionReplied r ->
+      H.modify_ \s -> s { questions = Map.delete r.sessionID s.questions }
 
-    QuestionRejected _ ->
-      H.modify_ _ { questions = [] }
+    QuestionRejected r ->
+      H.modify_ \s -> s { questions = Map.delete r.sessionID s.questions }
 
     TodoUpdated r ->
       H.modify_ \s -> s { todos = Map.insert r.sessionID r.todos s.todos }
@@ -561,6 +618,7 @@ handleAction = case _ of
 
   HandleSidebar output -> case output of
     Sidebar.SelectSession sid -> do
+      liftEffect Markdown.clearStreamBuffer
       H.modify_ _ { active = Just sid }
       refreshActiveMessages
       let (SessionId s) = sid
@@ -615,15 +673,19 @@ handleAction = case _ of
     Sidebar.OpenSettings -> H.modify_ _ { settingsOpen = true }
 
   HandlePrompt output -> case output of
-    Prompt.Send text _ -> do
+    Prompt.Send text _ mentions -> do
       state <- H.get
       case state.active of
         Nothing -> pure unit
-        Just sid -> void $ liftAff $ Client.sendPromptFull state.config sid
-          { parts: [ encodeJson { type: "text", text } ]
-          , model: state.selectedModel
-          , agent: Just state.selectedAgent
-          }
+        Just sid -> do
+          let fileParts = map (\m -> encodeJson { type: "file", path: m.path }) mentions
+              textWithMentions = if Array.null mentions then text
+                else text <> "\n\n[Referenced files: " <> Data.String.joinWith ", " (map (\m -> "@" <> m.path) mentions) <> "]"
+          void $ liftAff $ Client.sendPromptFull state.config sid
+            { parts: [ encodeJson { type: "text", text: textWithMentions } ] <> fileParts
+            , model: state.selectedModel
+            , agent: Just state.selectedAgent
+            }
     Prompt.Shell cmd -> do
       state <- H.get
       case state.active of
@@ -645,17 +707,20 @@ handleAction = case _ of
     Permission.Reply id reply -> do
       state <- H.get
       void $ liftAff $ Client.replyPermission state.config id reply
-      H.modify_ \s -> s { permissions = Array.filter (\p -> p.id /= id) s.permissions }
+      H.modify_ \s -> s
+        { permissions = map (Array.filter (\p -> p.id /= id)) s.permissions }
 
   HandleQuestion output -> case output of
     Question.Answer id answers -> do
       state <- H.get
       void $ liftAff $ Client.replyQuestion state.config id [answers]
-      H.modify_ \s -> s { questions = Array.filter (\q -> q.id /= id) s.questions }
+      H.modify_ \s -> s
+        { questions = map (Array.filter (\q -> q.id /= id)) s.questions }
     Question.Reject id -> do
       state <- H.get
       void $ liftAff $ Client.rejectQuestion state.config id
-      H.modify_ \s -> s { questions = Array.filter (\q -> q.id /= id) s.questions }
+      H.modify_ \s -> s
+        { questions = map (Array.filter (\q -> q.id /= id)) s.questions }
 
   HandleModelSelector output -> case output of
     ModelSelector.Select m -> do
@@ -759,7 +824,8 @@ handleAction = case _ of
       Right raw -> do
         let decoded = Array.mapMaybe decodeEnvelope raw
         let indexed = Map.fromFoldable $ map (\m -> Tuple m.info.id m) decoded
-        H.modify_ \s -> s { messages = Map.union indexed s.messages }
+        let newIndex = Array.foldl (\acc m -> indexMessage m.info.id m.info.sessionID acc) state.sessionIndex decoded
+        H.modify_ \s -> s { messages = Map.union indexed s.messages, sessionIndex = newIndex }
         refreshActiveMessages
         liftEffect $ for_ decoded \msg ->
           for_ msg.parts \entry ->
@@ -795,7 +861,7 @@ upsertPartById pid part parts =
 
 streamPartToDOM :: String -> Part -> Effect.Effect Unit
 streamPartToDOM partId = case _ of
-  TextPart r -> Markdown.updateStreamElement partId (Markdown.parseMarkdown r.text)
+  TextPart r -> Markdown.updateStreamElement partId r.text
   _ -> pure unit
 
 parseServerUrl :: String -> { baseUrl :: String, port :: Int }

@@ -5,34 +5,75 @@ marked.setOptions({
   breaks: true,
 })
 
-export const parseMarkdown = (text) => marked.parse(text)
+function renderMentionTags(html) {
+  const parts = html.split(
+    /(<code[^>]*>[\s\S]*?<\/code>|<pre[^>]*>[\s\S]*?<\/pre>)/gi
+  )
+  return parts
+    .map((part, i) => {
+      if (i % 2 === 1) return part
+      return part.replace(
+        /@([\w.\/_-]+\.[\w]+)/g,
+        '<span class="mention-tag"><span class="mention-at">@</span>$1</span>'
+      )
+    })
+    .join("")
+}
 
-// Streaming buffer: stores latest HTML per part ID
-// A RAF loop continuously flushes buffered updates to the DOM
+export const parseMarkdown = (text) => renderMentionTags(marked.parse(text))
+
 const streamBuffer = {}
-let rafRunning = false
+const pendingIds = new Set()
+let rafId = null
 
-function flushStream() {
-  for (const id in streamBuffer) {
+function writePending() {
+  for (const id of pendingIds) {
     const el = document.querySelector(`[data-stream-id="${id}"]`)
     if (el) {
-      if (el._lastLen !== streamBuffer[id].length) {
-        el.innerHTML = streamBuffer[id]
-        el._lastLen = streamBuffer[id].length
+      const raw = streamBuffer[id]
+      if (el._lastLen !== raw.length) {
+        el.innerHTML = renderMentionTags(marked.parse(raw))
+        el._lastLen = raw.length
       }
     }
   }
-  rafRunning = true
-  requestAnimationFrame(flushStream)
+  pendingIds.clear()
 }
 
-// Start the flush loop once
-requestAnimationFrame(flushStream)
+function flushStream() {
+  rafId = null
+  writePending()
+}
 
-export const updateStreamElement = (id) => (html) => () => {
-  streamBuffer[id] = html
+function scheduleFlush() {
+  if (rafId === null) {
+    rafId = requestAnimationFrame(flushStream)
+  }
+}
+
+export const updateStreamElement = (id) => (text) => () => {
+  streamBuffer[id] = text
+  pendingIds.add(id)
+  scheduleFlush()
 }
 
 export const getStreamCache = (id) => () => {
   return streamBuffer[id] || ""
+}
+
+export const clearStreamBuffer = () => {
+  for (const id in streamBuffer) delete streamBuffer[id]
+  pendingIds.clear()
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId)
+    rafId = null
+  }
+}
+
+export const flushStreamSync = () => {
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId)
+    rafId = null
+  }
+  writePending()
 }
