@@ -688,7 +688,12 @@ handleAction = case _ of
         Just sid -> do
           let fileParts = map (\m -> encodeJson { type: "file", path: m.path }) mentions
               urlParts = map (\u -> encodeJson { type: "url", url: u.url }) urlMentions
-              imageParts = map (\img -> encodeJson { type: "image", image: img.dataUrl }) images
+              -- Send images as file parts with mime type extracted from dataUrl
+              imageParts = Array.mapWithIndex (\i img ->
+                let mime = extractMimeFromDataUrl img.dataUrl
+                    ext = if Data.String.contains (Data.String.Pattern "png") mime then ".png" else ".jpg"
+                    filename = "pasted-image-" <> show (i + 1) <> ext
+                in encodeJson { type: "file", mime, url: img.dataUrl, filename }) images
               textWithMentions = if Array.null mentions && Array.null urlMentions then text
                 else text <> "\n\n" <>
                   (if Array.null mentions then "" else "[Referenced files: " <> Data.String.joinWith ", " (map (\m -> "@" <> m.path) mentions) <> "]") <>
@@ -950,6 +955,14 @@ parseServerUrl url =
           base = Data.String.take (Data.String.length url - Data.String.length portStr - 1) url
       in { baseUrl: base, port }
     _ -> { baseUrl: url, port: 4096 }
+
+-- Extract mime type from data URL like "data:image/png;base64,..."
+extractMimeFromDataUrl :: String -> String
+extractMimeFromDataUrl dataUrl =
+  let prefix = "data:"
+      afterData = Data.String.drop (Data.String.length prefix) dataUrl
+      parts = Data.String.split (Data.String.Pattern ";") afterData
+  in fromMaybe "image/png" (Array.head parts)
 
 extractProjectId :: Json -> String
 extractProjectId json = case toObject json of
