@@ -362,6 +362,7 @@ data Event
   | QuestionReplied { sessionID :: SessionId }
   | QuestionRejected { sessionID :: SessionId }
   | TodoUpdated { sessionID :: SessionId, todos :: Array Todo }
+  | SessionDiff { sessionID :: SessionId, diff :: Array FileDiff }
   | ProjectUpdated { projectID :: String }
   | UnknownEvent { eventType :: String, properties :: Json }
 
@@ -386,6 +387,7 @@ instance Show Event where
   show (QuestionReplied r) = "QuestionReplied " <> show r.sessionID
   show (QuestionRejected r) = "QuestionRejected " <> show r.sessionID
   show (TodoUpdated r) = "TodoUpdated " <> show r.sessionID
+  show (SessionDiff r) = "SessionDiff " <> show r.sessionID
   show (ProjectUpdated r) = "ProjectUpdated " <> r.projectID
   show (UnknownEvent r) = "UnknownEvent " <> r.eventType
 
@@ -529,6 +531,13 @@ decodeEventByType eventType props propsJson = case eventType of
     todos <- decodeArray decodeTodo todosJson
     Right (TodoUpdated { sessionID, todos })
   
+  "session.diff" -> do
+    sidJson <- note (AtKey "sessionID" MissingValue) (Object.lookup "sessionID" props)
+    sessionID <- SessionId <$> decodeString sidJson
+    diffJson <- note (AtKey "diff" MissingValue) (Object.lookup "diff" props)
+    diff <- decodeArray decodeFileDiff diffJson
+    Right (SessionDiff { sessionID, diff })
+  
   "project.updated" -> do
     pidJson <- note (AtKey "projectID" MissingValue) (Object.lookup "projectID" props)
     projectID <- decodeString pidJson
@@ -557,6 +566,7 @@ instance EncodeJson Event where
         QuestionReplied _ -> "question.replied"
         QuestionRejected _ -> "question.rejected"
         TodoUpdated _ -> "todo.updated"
+        SessionDiff _ -> "session.diff"
         ProjectUpdated _ -> "project.updated"
         UnknownEvent r -> r.eventType
       eventProps = case _ of
@@ -577,6 +587,7 @@ instance EncodeJson Event where
         QuestionReplied r -> encodeJson { sessionID: r.sessionID }
         QuestionRejected r -> encodeJson { sessionID: r.sessionID }
         TodoUpdated r -> encodeJson { sessionID: r.sessionID, todos: r.todos }
+        SessionDiff r -> encodeJson { sessionID: r.sessionID, diff: r.diff }
         ProjectUpdated r -> encodeJson { projectID: r.projectID }
         UnknownEvent r -> r.properties
 
@@ -603,6 +614,35 @@ decodeTodo json = do
   priorityJson <- note (AtKey "priority" MissingValue) (Object.lookup "priority" obj)
   priority <- decodeString priorityJson
   Right { id, content, status, priority }
+
+type FileDiff =
+  { file :: String
+  , before :: String
+  , after :: String
+  , additions :: Int
+  , deletions :: Int
+  , status :: String
+  }
+
+decodeFileDiff :: Json -> Either JsonDecodeError FileDiff
+decodeFileDiff json = do
+  obj <- note (TypeMismatch "Object") (toObject json)
+  fileJson <- note (AtKey "file" MissingValue) (Object.lookup "file" obj)
+  file <- decodeString fileJson
+  beforeJson <- note (AtKey "before" MissingValue) (Object.lookup "before" obj)
+  before <- decodeString beforeJson
+  afterJson <- note (AtKey "after" MissingValue) (Object.lookup "after" obj)
+  after <- decodeString afterJson
+  additionsJson <- note (AtKey "additions" MissingValue) (Object.lookup "additions" obj)
+  additions <- decodeInt additionsJson
+  deletionsJson <- note (AtKey "deletions" MissingValue) (Object.lookup "deletions" obj)
+  deletions <- decodeInt deletionsJson
+  let status = case Object.lookup "status" obj of
+        Just s -> case decodeString s of
+          Right str -> str
+          Left _ -> "modified"
+        Nothing -> "modified"
+  Right { file, before, after, additions, deletions, status }
 
 type PermissionRequest =
   { id :: String

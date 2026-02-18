@@ -129,6 +129,7 @@ eventSummary = case _ of
   QuestionReplied { sessionID } -> "Question replied in " <> unwrapSessionId sessionID
   QuestionRejected { sessionID } -> "Question rejected in " <> unwrapSessionId sessionID
   TodoUpdated { sessionID, todos } -> "Todos updated in " <> unwrapSessionId sessionID <> " (" <> show (Array.length todos) <> " items)"
+  SessionDiff { sessionID, diff } -> "Session diff in " <> unwrapSessionId sessionID <> " (" <> show (Array.length diff) <> " files)"
   ProjectUpdated { projectID } -> "Project updated: " <> projectID
   UnknownEvent { eventType } -> "Unknown event: " <> eventType
 
