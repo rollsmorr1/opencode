@@ -16,6 +16,31 @@ import { SessionCompaction } from "./compaction"
 import { PermissionNext } from "@/permission/next"
 import { Question } from "@/question"
 
+function tryParsePartialJson(raw: string): Record<string, unknown> {
+  try {
+    return JSON.parse(raw)
+  } catch {}
+  const result: Record<string, unknown> = {}
+  const pattern = /"(\w+)"\s*:\s*("(?:[^"\\]|\\.)*(?:"|$)|-?\d+(?:\.\d+)?|true|false|null|\{[^}]*\}|\[[^\]]*\])/g
+  let m
+  while ((m = pattern.exec(raw)) !== null) {
+    let val = m[2]
+    if (val.startsWith('"')) {
+      val = val.endsWith('"') ? val : val + '"'
+      try {
+        result[m[1]] = JSON.parse(val)
+      } catch {
+        result[m[1]] = val.slice(1, -1)
+      }
+    } else {
+      try {
+        result[m[1]] = JSON.parse(val)
+      } catch {}
+    }
+  }
+  return result
+}
+
 export namespace SessionProcessor {
   const DOOM_LOOP_THRESHOLD = 3
   const log = Log.create({ service: "session.processor" })
@@ -30,6 +55,8 @@ export namespace SessionProcessor {
     abort: AbortSignal
   }) {
     const toolcalls: Record<string, MessageV2.ToolPart> = {}
+    const toolRaw: Record<string, string> = {}
+    const toolFlushTimers: Record<string, ReturnType<typeof setTimeout>> = {}
     let snapshot: string | undefined
     let blocked = false
     let attempt = 0
@@ -117,11 +144,52 @@ export namespace SessionProcessor {
                   toolcalls[value.id] = part as MessageV2.ToolPart
                   break
 
-                case "tool-input-delta":
+                case "tool-input-delta": {
+                  const match = toolcalls[value.id]
+                  if (match && match.state.status === "pending") {
+                    toolRaw[value.id] = (toolRaw[value.id] ?? "") + value.delta
+                    if (!toolFlushTimers[value.id]) {
+                      toolFlushTimers[value.id] = setTimeout(async () => {
+                        delete toolFlushTimers[value.id]
+                        const raw = toolRaw[value.id] ?? ""
+                        const partial = tryParsePartialJson(raw)
+                        const updated = await Session.updatePart({
+                          ...match,
+                          state: {
+                            status: "pending",
+                            input: partial,
+                            raw,
+                          },
+                        })
+                        toolcalls[value.id] = updated as MessageV2.ToolPart
+                      }, 80)
+                    }
+                  }
                   break
+                }
 
-                case "tool-input-end":
+                case "tool-input-end": {
+                  const match = toolcalls[value.id]
+                  if (match && match.state.status === "pending") {
+                    if (toolFlushTimers[value.id]) {
+                      clearTimeout(toolFlushTimers[value.id])
+                      delete toolFlushTimers[value.id]
+                    }
+                    const raw = toolRaw[value.id] ?? ""
+                    const partial = tryParsePartialJson(raw)
+                    const updated = await Session.updatePart({
+                      ...match,
+                      state: {
+                        status: "pending",
+                        input: partial,
+                        raw,
+                      },
+                    })
+                    toolcalls[value.id] = updated as MessageV2.ToolPart
+                    delete toolRaw[value.id]
+                  }
                   break
+                }
 
                 case "tool-call": {
                   const match = toolcalls[value.toolCallId]
