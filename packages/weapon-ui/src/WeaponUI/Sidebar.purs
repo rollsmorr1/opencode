@@ -38,7 +38,6 @@ data Output
   | ShareSession SessionId
   | AbortSession SessionId
   | CompactSession SessionId
-  | ExportSession SessionId
   | OpenSettings
 
 data Action

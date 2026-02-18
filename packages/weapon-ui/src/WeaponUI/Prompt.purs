@@ -7,7 +7,6 @@ import Data.Maybe (Maybe(..))
 import Data.String as String
 import Effect.Class (class MonadEffect, liftEffect)
 import Effect.Aff.Class (class MonadAff, liftAff)
-import Effect.Console as Console
 import Halogen as H
 import Halogen.HTML as HH
 import Halogen.HTML.Events as HE
@@ -15,7 +14,7 @@ import Halogen.HTML.Properties as HP
 import Web.Event.Event as Event
 import Web.UIEvent.KeyboardEvent as KE
 import Web.Clipboard.ClipboardEvent as CE
-import Weapon.Types (SessionId)
+import Weapon.Types (SessionId, TokenUsage)
 import WeaponUI.Icon as Icon
 import WeaponUI.Electron (clipboardReadImage, ImageData)
 
@@ -34,6 +33,7 @@ type Input =
   , busy :: Boolean
   , model :: String
   , agent :: String
+  , tokens :: Maybe TokenUsage
   }
 
 data Output
@@ -60,6 +60,7 @@ type State =
   , busy :: Boolean
   , model :: String
   , agent :: String
+  , tokens :: Maybe TokenUsage
   , history :: Array String
   , historyIdx :: Int
   , attachments :: Array ImageAttachment
@@ -74,6 +75,7 @@ component = H.mkComponent
       , busy: input.busy
       , model: input.model
       , agent: input.agent
+      , tokens: input.tokens
       , history: []
       , historyIdx: -1
       , attachments: []
@@ -123,6 +125,7 @@ render state =
                     [ Icon.icon "arrow-up" ]
                 ]
             ]
+        , renderContextMeter state.tokens
         ]
     ]
   where
@@ -157,7 +160,7 @@ renderAttachment img =
 
 handleAction :: forall m. MonadAff m => Action -> H.HalogenM State Action () Output m Unit
 handleAction = case _ of
-  Receive input -> H.modify_ _ { active = input.active, busy = input.busy, model = input.model, agent = input.agent }
+  Receive input -> H.modify_ _ { active = input.active, busy = input.busy, model = input.model, agent = input.agent, tokens = input.tokens }
   UpdateText text -> H.modify_ _ { text = text, historyIdx = -1 }
   HandleKey ev -> do
     state <- H.get
@@ -230,3 +233,18 @@ isSlash t = String.take 1 t == "/"
 
 truncate :: Int -> String -> String
 truncate n s = if String.length s > n then String.take n s <> "..." else s
+
+renderContextMeter :: forall m. Maybe TokenUsage -> H.ComponentHTML Action () m
+renderContextMeter Nothing = HH.text ""
+renderContextMeter (Just t) =
+  let used = t.input + t.output
+      limit = 200000
+      pct = min 100 ((used * 100) `div` limit)
+      cls = if pct >= 90 then "critical" else if pct >= 70 then "warning" else ""
+  in HH.div [ HP.class_ (H.ClassName "context-meter") ]
+       [ HH.div
+           [ HP.classes (map H.ClassName (["context-meter-fill"] <> if cls /= "" then [cls] else []))
+           , HP.attr (HH.AttrName "style") ("width: " <> show pct <> "%")
+           ]
+           []
+       ]

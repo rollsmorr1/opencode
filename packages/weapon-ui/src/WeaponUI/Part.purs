@@ -1,4 +1,4 @@
-module WeaponUI.Part (render, renderWithId, toolSubtitle, stateClass) where
+module WeaponUI.Part (render, renderWithId, renderWithContext, toolSubtitle, stateClass, RenderContext, MessageWithParts, PartEntry) where
 
 import Prelude
 
@@ -7,14 +7,17 @@ import Data.Argonaut (Json, JsonDecodeError, decodeJson, stringify)
 import Data.Argonaut.Core (toObject)
 import Data.Argonaut.Decode.Decoders (decodeNumber, decodeString)
 import Data.Either (Either(..))
-import Data.Maybe (Maybe(..))
+import Data.Foldable (foldMap)
+import Data.Map as Map
+import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Number.Format (fixed, toStringWith)
 import Data.String as String
+import Data.Tuple (Tuple(..))
 import Foreign.Object as Object
 import Halogen.HTML as HH
 import Halogen.HTML.Properties as HP
 import Halogen as H
-import Weapon.Types (Part(..), ToolState(..))
+import Weapon.Types (Message, MessageId, Part(..), SessionId(..), ToolState(..))
 import WeaponUI.Icon as Icon
 import WeaponUI.Markdown (renderMarkdown, renderStreamingMarkdown)
 
@@ -31,16 +34,31 @@ type ToolRecord =
   , time :: Maybe Json
   }
 
+type PartEntry = { id :: String, part :: Part }
+
+type MessageWithParts =
+  { info :: Message
+  , parts :: Array PartEntry
+  }
+
+type RenderContext =
+  { allMessages :: Map.Map MessageId MessageWithParts
+  , sessionStatus :: Map.Map SessionId String
+  }
+
 render :: forall w i. Part -> HH.HTML w i
 render = renderWithId ""
 
 renderWithId :: forall w i. String -> Part -> HH.HTML w i
-renderWithId partId = case _ of
+renderWithId = renderWithContext { allMessages: Map.empty, sessionStatus: Map.empty }
+
+renderWithContext :: forall w i. RenderContext -> String -> Part -> HH.HTML w i
+renderWithContext ctx partId = case _ of
   TextPart r ->
     HH.div [ HP.class_ (H.ClassName "part-text") ]
       [ if partId == "" then renderMarkdown r.text else renderStreamingMarkdown partId r.text ]
 
-  ToolPart r -> renderTool r
+  ToolPart r -> renderTool ctx r
 
   ReasoningPart r ->
     HH.div [ HP.class_ (H.ClassName "part-reasoning") ]
@@ -143,8 +161,8 @@ renderWithId partId = case _ of
   UnknownPart _ -> HH.text ""
 
 -- Tool-specific rendering
-renderTool :: forall w i. ToolRecord -> HH.HTML w i
-renderTool r = case r.tool of
+renderTool :: forall w i. RenderContext -> ToolRecord -> HH.HTML w i
+renderTool ctx r = case r.tool of
   "read" -> renderRead r
   "glob" -> renderBadge r
   "list" -> renderBadge r
@@ -157,6 +175,7 @@ renderTool r = case r.tool of
   "grep" -> renderSearch r
   "find" -> renderSearch r
   "codesearch" -> renderSearch r
+  "task" -> renderTask ctx r
   _ -> renderDefault r
 
 -- File badge pill for read/glob/list
@@ -237,7 +256,8 @@ renderDiff r =
   let path = str "filePath" r.input
       old = str "oldString" r.input
       new = str "newString" r.input
-      isOpen = r.state == Running || r.state == Pending
+      -- Always keep diff expanded for smooth UX
+      isOpen = true
       entries = diffLines old new
   in HH.details
       ([ HP.class_ (H.ClassName "tool-diff") ] <> if isOpen then [ HP.attr (H.AttrName "open") "" ] else [])
@@ -321,7 +341,8 @@ renderTerminal r =
         Nothing -> ""
       exit = metaStr "exit" r.metadata
       duration = formatDuration r.time
-      isOpen = r.state == Running || r.state == Pending
+      -- Always keep terminal expanded for smooth UX
+      isOpen = true
       status = case r.state of
         Completed | exit /= "" && exit /= "0" -> "Exit " <> exit
         _ -> terminalStatus r.state
@@ -428,6 +449,71 @@ renderSearch r =
           then HH.pre [ HP.class_ (H.ClassName "tool-search-output") ]
             [ HH.code_ [ HH.text out ] ]
           else HH.text ""
+      ]
+
+-- Task tool with child session activity
+renderTask :: forall w i. RenderContext -> ToolRecord -> HH.HTML w i
+renderTask ctx r =
+  let desc = str "description" r.input
+      childSid = extractChildSessionId r.metadata
+      childStatus = case childSid of
+        Just sid -> fromMaybe "idle" (Map.lookup sid ctx.sessionStatus)
+        Nothing -> "idle"
+      childMsgs = case childSid of
+        Just sid -> Array.sortBy (\a b -> compare a.info.time.created b.info.time.created)
+          $ Array.filter (\m -> m.info.sessionID == sid)
+          $ foldMap (\(Tuple _ v) -> [v]) (Map.toUnfoldable ctx.allMessages :: Array (Tuple MessageId MessageWithParts))
+        Nothing -> []
+      visibleParts = Array.concatMap extractVisibleParts childMsgs
+      isWorking = childStatus /= "idle"
+      statusLabel = if isWorking then "working" else if r.state == Completed then "done" else stateLabel r.state
+      statusClass = if isWorking then "running" else stateClass r.state
+  in HH.details [ HP.class_ (H.ClassName "tool-task") ]
+      [ HH.summary [ HP.class_ (H.ClassName "tool-task-header") ]
+          [ chevron
+          , HH.span [ HP.class_ (H.ClassName "tool-task-label") ] [ HH.text "task" ]
+          , HH.span [ HP.class_ (H.ClassName "tool-task-desc") ] [ HH.text ("\"" <> desc <> "\"") ]
+          , HH.span [ HP.classes [ H.ClassName "tool-task-status", H.ClassName statusClass ] ] [ HH.text ("[" <> statusLabel <> "]") ]
+          ]
+      , if isWorking
+          then HH.div [ HP.class_ (H.ClassName "tool-task-progress") ]
+              [ HH.div [ HP.class_ (H.ClassName "tool-task-progress-bar") ] [] ]
+          else HH.text ""
+      , HH.div [ HP.class_ (H.ClassName "tool-task-activity") ]
+          (if Array.null visibleParts
+            then [ HH.div [ HP.class_ (H.ClassName "task-child-empty") ] [ HH.text "No activity recorded" ] ]
+            else map renderChildPart (Array.take 10 visibleParts))
+      ]
+
+extractChildSessionId :: Maybe Json -> Maybe SessionId
+extractChildSessionId = case _ of
+  Nothing -> Nothing
+  Just j -> case toObject j of
+    Nothing -> Nothing
+    Just obj -> case Object.lookup "sessionId" obj of
+      Just sidJ -> case decodeString sidJ of
+        Right s -> Just (SessionId s)
+        Left _ -> Nothing
+      Nothing -> Nothing
+
+type ChildPart = { tag :: String, label :: String, detail :: String }
+
+extractVisibleParts :: MessageWithParts -> Array ChildPart
+extractVisibleParts msg = Array.mapMaybe toChildPart msg.parts
+  where
+  toChildPart entry = case entry.part of
+    TextPart r -> Just { tag: "text", label: "", detail: String.take 100 r.text <> if String.length r.text > 100 then "..." else "" }
+    ToolPart r -> Just { tag: "tool", label: r.tool, detail: toolSubtitle r.tool r.input }
+    _ -> Nothing
+
+renderChildPart :: forall w i. ChildPart -> HH.HTML w i
+renderChildPart cp = case cp.tag of
+  "text" -> HH.div [ HP.class_ (H.ClassName "task-child-text") ]
+      [ HH.text cp.detail ]
+  _ -> HH.div [ HP.class_ (H.ClassName "task-child-tool") ]
+      [ HH.span [ HP.class_ (H.ClassName "task-child-pipe") ] [ HH.text "|" ]
+      , HH.span [ HP.class_ (H.ClassName "task-child-label") ] [ HH.text cp.label ]
+      , HH.span [ HP.class_ (H.ClassName "task-child-detail") ] [ HH.text cp.detail ]
       ]
 
 -- Default one-liner for unknown tools

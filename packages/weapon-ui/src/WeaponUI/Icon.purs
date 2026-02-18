@@ -16,3 +16,9 @@ iconSm name = HH.img
   [ HP.src ("icons/" <> name <> ".svg")
   , HP.class_ (H.ClassName "icon icon-sm")
   ]
+
+fileIcon :: forall w i. String -> HH.HTML w i
+fileIcon name = HH.img
+  [ HP.src ("icons/files/" <> name <> ".svg")
+  , HP.class_ (H.ClassName "file-icon")
+  ]

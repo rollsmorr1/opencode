@@ -35,17 +35,20 @@ import WeaponUI.AgentSelector as AgentSelector
 import WeaponUI.Electron as Electron
 import WeaponUI.Client as Client
 import WeaponUI.CommandPalette as Palette
-import WeaponUI.FileTree as FileTree
+
 import WeaponUI.Icon as Icon
 import WeaponUI.Keyboard as Keyboard
 import WeaponUI.Footer as Footer
-import WeaponUI.InfoPanel as InfoPanel
+
 import WeaponUI.Markdown as Markdown
 import WeaponUI.ModelSelector as ModelSelector
 import WeaponUI.Permission as Permission
 import WeaponUI.Prompt as Prompt
 import WeaponUI.Question as Question
+import WeaponUI.RightPanel as RightPanel
 import WeaponUI.Settings as Settings
+import WeaponUI.ProjectBar as ProjectBar
+import WeaponUI.Resize as Resize
 import WeaponUI.Sidebar as Sidebar
 import WeaponUI.Storage as Storage
 import WeaponUI.Thread as Thread
@@ -59,6 +62,15 @@ type MessageWithParts =
 
 data ConnectionStatus = Disconnected | Connecting | Connected
 
+type FileDiff =
+  { file :: String
+  , before :: String
+  , after :: String
+  , additions :: Int
+  , deletions :: Int
+  , status :: String
+  }
+
 type State =
   { config :: Config
   , connection :: ConnectionStatus
@@ -66,10 +78,12 @@ type State =
   , sessions :: Array Session
   , active :: Maybe SessionId
   , messages :: Map.Map MessageId MessageWithParts
+  , cachedActiveMessages :: Array MessageWithParts
   , permissions :: Array PermissionRequest
   , questions :: Array Question
   , sessionStatus :: Map.Map SessionId String
   , todos :: Map.Map SessionId (Array Todo)
+  , diffs :: Map.Map SessionId (Array FileDiff)
   , cost :: Number
   , turnCost :: Number
   , tokens :: Maybe TokenUsage
@@ -85,6 +99,7 @@ type State =
   , sidebarVisible :: Boolean
   , settingsOpen :: Boolean
   , fileTreeOpen :: Boolean
+  , projects :: Array ProjectBar.Project
   , eventSource :: Maybe WS.EventSource
   }
 
@@ -99,9 +114,10 @@ data Action
   | HandleModelSelector ModelSelector.Output
   | HandleAgentSelector AgentSelector.Output
   | HandleSettings Settings.Output
-  | HandleFileTree FileTree.Output
+  | HandleRightPanel RightPanel.Output
   | HandleKeyboard Keyboard.Command
   | DismissError
+  | OpenProject String
   | ToggleFileTree
   | TogglePalette
   | ToggleSidebar
@@ -116,7 +132,7 @@ type Slots =
   , modelSelector :: forall q. H.Slot q ModelSelector.Output Unit
   , agentSelector :: forall q. H.Slot q AgentSelector.Output Unit
   , settings :: forall q. H.Slot q Settings.Output Unit
-  , fileTree :: forall q. H.Slot q FileTree.Output Unit
+  , rightPanel :: forall q. H.Slot q RightPanel.Output Unit
   , infoPanel :: forall q. H.Slot q Void Unit
   , footer :: forall q. H.Slot q Void Unit
   )
@@ -130,9 +146,24 @@ _palette = Proxy :: Proxy "palette"
 _modelSelector = Proxy :: Proxy "modelSelector"
 _agentSelector = Proxy :: Proxy "agentSelector"
 _settings = Proxy :: Proxy "settings"
-_fileTree = Proxy :: Proxy "fileTree"
+_rightPanel = Proxy :: Proxy "rightPanel"
 _infoPanel = Proxy :: Proxy "infoPanel"
 _footer = Proxy :: Proxy "footer"
+
+-- Helper to compute active messages for the current session
+computeActiveMessages :: Maybe SessionId -> Map.Map MessageId MessageWithParts -> Array MessageWithParts
+computeActiveMessages Nothing _ = []
+computeActiveMessages (Just sid) messages =
+  Array.sortBy (\a b -> compare a.info.time.created b.info.time.created)
+    $ Array.filter (\m -> m.info.sessionID == sid)
+    $ foldMap (\(Tuple _ v) -> [v]) (Map.toUnfoldable messages :: Array (Tuple MessageId MessageWithParts))
+
+-- Helper to refresh cached active messages after state update
+refreshActiveMessages :: forall o m. H.HalogenM State Action Slots o m Unit
+refreshActiveMessages = do
+  state <- H.get
+  let newCached = computeActiveMessages state.active state.messages
+  H.modify_ _ { cachedActiveMessages = newCached }
 
 component :: forall q i o m. MonadAff m => H.Component q i o m
 component = H.mkComponent
@@ -143,10 +174,12 @@ component = H.mkComponent
       , sessions: []
       , active: Nothing
       , messages: Map.empty
+      , cachedActiveMessages: []
       , permissions: []
       , questions: []
       , sessionStatus: Map.empty
       , todos: Map.empty
+      , diffs: Map.empty
       , cost: 0.0
       , turnCost: 0.0
       , tokens: Nothing
@@ -161,7 +194,8 @@ component = H.mkComponent
       , activeProject: Nothing
       , sidebarVisible: true
       , settingsOpen: false
-      , fileTreeOpen: false
+      , fileTreeOpen: true
+      , projects: []
       , eventSource: Nothing
       }
   , render
@@ -181,24 +215,45 @@ render state =
                 [ Icon.icon "menu" ]
             , HH.button [ HP.classes (map H.ClassName $ ["titlebar-btn"] <> if state.sidebarVisible then ["active"] else []), HE.onClick \_ -> ToggleSidebar ]
                 [ Icon.icon "panel-left" ]
-            , HH.button [ HP.class_ (H.ClassName "titlebar-btn"), HE.onClick \_ -> HandlePalette (Palette.Execute "settings") ]
-                [ Icon.icon "settings" ]
             , if state.active /= Nothing
                 then HH.button [ HP.classes (map H.ClassName $ ["titlebar-btn"] <> if state.fileTreeOpen then ["active"] else []), HE.onClick \_ -> ToggleFileTree ]
                     [ Icon.icon "panel-right" ]
                 else HH.text ""
+            , HH.button [ HP.class_ (H.ClassName "titlebar-btn"), HE.onClick \_ -> HandlePalette (Palette.Execute "settings") ]
+                [ Icon.icon "settings" ]
             ]
         , HH.div [ HP.class_ (H.ClassName "titlebar-center") ] []
         , HH.div [ HP.class_ (H.ClassName "titlebar-right") ] []
         ]
     , HH.slot _sidebar unit Sidebar.component sidebarInput HandleSidebar
+    , if state.sidebarVisible
+        then HH.div [ HP.class_ (H.ClassName "resize-handle resize-handle-sidebar") ] []
+        else HH.text ""
     , case state.active of
         Nothing ->
           HH.div [ HP.class_ (H.ClassName "welcome") ]
             [ HH.div [ HP.class_ (H.ClassName "welcome-inner") ]
                 [ HH.div [ HP.class_ (H.ClassName "welcome-title") ] [ HH.text "OmegaCode" ]
                 , HH.div [ HP.class_ (H.ClassName "welcome-subtitle") ] [ HH.text "AI Coding Agent" ]
-                , HH.slot _prompt unit Prompt.component promptInput HandlePrompt
+                , HH.button
+                    [ HP.class_ (H.ClassName "welcome-open-btn")
+                    , HE.onClick \_ -> HandleSidebar Sidebar.CreateSession
+                    ]
+                    [ Icon.icon "folder", HH.text "Open project" ]
+                , if Array.null state.projects then HH.text ""
+                  else HH.div [ HP.class_ (H.ClassName "welcome-projects") ]
+                    [ HH.div [ HP.class_ (H.ClassName "welcome-projects-label") ] [ HH.text "Recent projects" ]
+                    , HH.div [ HP.class_ (H.ClassName "welcome-projects-list") ]
+                        (map (\proj ->
+                          HH.button
+                            [ HP.class_ (H.ClassName "welcome-project-item")
+                            , HE.onClick \_ -> OpenProject proj.worktree
+                            ]
+                            [ HH.span [ HP.class_ (H.ClassName "welcome-project-name") ] [ HH.text proj.name ]
+                            , HH.span [ HP.class_ (H.ClassName "welcome-project-dir") ] [ HH.text proj.worktree ]
+                            ]
+                        ) state.projects)
+                    ]
                 ]
             ]
         Just _ ->
@@ -224,8 +279,15 @@ render state =
           [ HH.span [ HP.class_ (H.ClassName "error-toast-text") ] [ HH.text err.error ]
           , HH.button [ HP.class_ (H.ClassName "error-toast-dismiss"), HE.onClick \_ -> DismissError ] [ HH.text "x" ]
           ]
-    , HH.slot _settings unit Settings.component { open: state.settingsOpen, config: state.config } HandleSettings
-    , HH.slot _fileTree unit FileTree.component { open: showTree, config: state.config } HandleFileTree
+    , HH.slot _settings unit Settings.component { open: state.settingsOpen, config: state.config, version: state.version } HandleSettings
+    , if showTree
+        then HH.div [ HP.class_ (H.ClassName "resize-handle resize-handle-right") ] []
+        else HH.text ""
+    , HH.slot _rightPanel unit RightPanel.component
+        { open: showTree
+        , config: state.config
+        , diffs: fromMaybe [] (state.active >>= \sid -> Map.lookup sid state.diffs)
+        } HandleRightPanel
     , HH.slot _palette unit Palette.component { open: state.paletteOpen } HandlePalette
     , HH.slot _modelSelector unit ModelSelector.component
         { open: state.modelSelectorOpen
@@ -249,14 +311,10 @@ render state =
         Nothing -> []
         Just sid -> fromMaybe [] (Map.lookup sid state.todos)
     }
-  infoPanelInput =
-    { tokens: state.tokens
-    , directory: state.directory
-    , model: latestModel
-    , agent: state.selectedAgent
-    }
   threadInput =
     { messages: activeMessages
+    , allMessages: state.messages
+    , sessionStatus: state.sessionStatus
     , active: state.active
     , status: case state.active of
         Nothing -> "idle"
@@ -271,6 +329,7 @@ render state =
         Just m -> m.providerID <> "/" <> m.modelID
         Nothing -> "default"
     , agent: state.selectedAgent
+    , tokens: state.tokens
     }
   footerInput =
     { connection: case state.connection of
@@ -282,20 +341,12 @@ render state =
         Nothing -> "idle"
         Just sid -> fromMaybe "idle" (Map.lookup sid state.sessionStatus)
     , cost: state.cost
+    , turnCost: state.turnCost
     , mode: if state.mode == "" then Data.String.toUpper state.selectedAgent else state.mode
     , permissions: Array.length state.permissions
-    , tokens: state.tokens
+    , directory: state.directory
     }
-  activeMessages = case state.active of
-    Nothing -> []
-    Just sid ->
-      Array.sortBy (\a b -> compare a.info.time.created b.info.time.created)
-        $ Array.filter (\m -> m.info.sessionID == sid)
-        $ foldMap (\(Tuple _ v) -> [v]) (Map.toUnfoldable state.messages :: Array (Tuple MessageId MessageWithParts))
-  latestModel = case Array.last activeMessages of
-    Just m -> fromMaybe "" m.info.modelID
-    Nothing -> ""
-  latestAgent = ""
+  activeMessages = state.cachedActiveMessages
 
 handleAction :: forall o m. MonadAff m => Action -> H.HalogenM State Action Slots o m Unit
 handleAction = case _ of
@@ -322,6 +373,10 @@ handleAction = case _ of
           , activeProject = Just { id: projId, worktree: p.worktree }
           }
     fresh <- H.get
+    projResult <- liftAff $ Client.listProjects fresh.config
+    case projResult of
+      Left _ -> pure unit
+      Right json -> H.modify_ _ { projects = ProjectBar.parseProjects json }
     sessions <- liftAff $ Client.listSessions fresh.config
     savedSession <- liftEffect $ Storage.get "activeSession"
     savedModel <- liftEffect $ Storage.get "selectedModel"
@@ -366,6 +421,23 @@ handleAction = case _ of
           Just cmd -> HS.notify kbListener (HandleKeyboard cmd)
       ET.addEventListener KET.keydown el false target
     void $ H.subscribe kbEmitter
+    savedSidebarW <- liftEffect $ Storage.get "sidebarWidth"
+    savedRightW <- liftEffect $ Storage.get "rightPanelWidth"
+    liftEffect do
+      case savedSidebarW of
+        Just w -> Resize.setCssVar "--sidebar-width" w
+        Nothing -> pure unit
+      case savedRightW of
+        Just w -> Resize.setCssVar "--right-panel-width" w
+        Nothing -> pure unit
+      void $ Resize.initResize ".resize-handle-sidebar"
+        { cssVar: "--sidebar-width", direction: "left", min: 180, max: 400
+        , onEnd: \v -> Storage.set "sidebarWidth" v
+        }
+      void $ Resize.initResize ".resize-handle-right"
+        { cssVar: "--right-panel-width", direction: "right", min: 200, max: 500
+        , onEnd: \v -> Storage.set "rightPanelWidth" v
+        }
 
   HandleEvent evt -> case evt of
     ServerConnected ->
@@ -425,21 +497,31 @@ handleAction = case _ of
             Just m -> m
             Nothing -> s.mode
         }
+      refreshActiveMessages
 
-    MessageRemoved r ->
+    MessageRemoved r -> do
       H.modify_ \s -> s { messages = Map.delete r.messageID s.messages }
+      refreshActiveMessages
 
     MessagePartUpdated r -> do
-      liftEffect $ streamPartToDOM r.partId r.part
-      H.modify_ \s -> s
-        { messages = Map.alter
-            (\existing -> case existing of
-              Nothing -> Nothing
-              Just m -> Just m { parts = upsertPartById r.partId r.part m.parts }
-            )
-            r.messageID
-            s.messages
-        }
+      -- For TextPart streaming, we update DOM directly and skip state update to avoid re-renders
+      case r.part of
+        TextPart _ -> do
+          liftEffect $ Console.log "TextPart update (no re-render)"
+          liftEffect $ streamPartToDOM r.partId r.part
+        _ -> do
+          liftEffect $ Console.log "Non-text part update (triggering re-render)"
+          liftEffect $ streamPartToDOM r.partId r.part
+          H.modify_ \s -> s
+            { messages = Map.alter
+                (\existing -> case existing of
+                  Nothing -> Nothing
+                  Just m -> Just m { parts = upsertPartById r.partId r.part m.parts }
+                )
+                r.messageID
+                s.messages
+            }
+          refreshActiveMessages
 
     MessagePartRemoved _ -> pure unit
 
@@ -461,12 +543,16 @@ handleAction = case _ of
     TodoUpdated r ->
       H.modify_ \s -> s { todos = Map.insert r.sessionID r.todos s.todos }
 
+    SessionDiff r ->
+      H.modify_ \s -> s { diffs = Map.insert r.sessionID r.diff s.diffs }
+
     ProjectUpdated _ -> pure unit
     UnknownEvent _ -> pure unit
 
   HandleSidebar output -> case output of
     Sidebar.SelectSession sid -> do
       H.modify_ _ { active = Just sid }
+      refreshActiveMessages
       let (SessionId s) = sid
       liftEffect $ Storage.set "activeSession" s
       loadMessages sid
@@ -516,7 +602,6 @@ handleAction = case _ of
     Sidebar.RenameSession sid title -> do
       state <- H.get
       void $ liftAff $ Client.updateSession state.config sid { title }
-    Sidebar.ExportSession _ -> pure unit
     Sidebar.OpenSettings -> H.modify_ _ { settingsOpen = true }
 
   HandlePrompt output -> case output of
@@ -609,14 +694,13 @@ handleAction = case _ of
   HandleSettings output -> case output of
     Settings.Close -> H.modify_ _ { settingsOpen = false }
 
-  HandleFileTree output -> case output of
-    FileTree.Close -> H.modify_ _ { fileTreeOpen = false }
+  HandleRightPanel output -> case output of
+    RightPanel.Close -> H.modify_ _ { fileTreeOpen = false }
 
   HandleKeyboard cmd -> case cmd of
     Keyboard.OpenPalette -> H.modify_ _ { paletteOpen = true }
     Keyboard.NewSession -> handleAction (HandleSidebar Sidebar.CreateSession)
     Keyboard.ToggleSidebar -> handleAction ToggleSidebar
-    Keyboard.ToggleThinking -> pure unit
     Keyboard.CloseModals -> do
       state <- H.get
       if state.settingsOpen then H.modify_ _ { settingsOpen = false }
@@ -626,8 +710,25 @@ handleAction = case _ of
       else case state.active of
         Nothing -> pure unit
         Just sid -> void $ liftAff $ Client.abortSession state.config sid
-    Keyboard.FocusPrompt -> pure unit
     Keyboard.ToggleFileTree -> handleAction ToggleFileTree
+
+  OpenProject dir -> do
+    state <- H.get
+    let cfg = state.config { directory = dir }
+    res <- liftAff $ Client.createSession cfg
+    case res of
+      Left err -> liftEffect $ Console.log $ "Failed to create session: " <> show err
+      Right session -> do
+        let (SessionId sid) = session.id
+        liftEffect $ Storage.set "activeSession" sid
+        H.modify_ \s -> s
+          { config = cfg
+          , directory = dir
+          , sessions = if Array.any (\ses -> ses.id == session.id) s.sessions
+              then s.sessions
+              else Array.snoc s.sessions session
+          , active = Just session.id
+          }
 
   DismissError -> H.modify_ \s -> s { errors = Array.drop 1 s.errors }
   ToggleFileTree -> H.modify_ \s -> s { fileTreeOpen = not s.fileTreeOpen }
@@ -643,6 +744,7 @@ handleAction = case _ of
         let decoded = Array.mapMaybe decodeEnvelope raw
         let indexed = Map.fromFoldable $ map (\m -> Tuple m.info.id m) decoded
         H.modify_ \s -> s { messages = Map.union indexed s.messages }
+        refreshActiveMessages
         liftEffect $ for_ decoded \msg ->
           for_ msg.parts \entry ->
             streamPartToDOM entry.id entry.part

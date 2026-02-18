@@ -1,4 +1,4 @@
-module WeaponUI.Message where
+module WeaponUI.Message (render) where
 
 import Prelude
 
@@ -9,6 +9,7 @@ import Halogen.HTML as HH
 import Halogen.HTML.Properties as HP
 import Halogen as H
 import Weapon.Types (Message, Part(..), Role(..))
+import WeaponUI.Part (RenderContext)
 import WeaponUI.Part as Part
 
 type PartEntry = { id :: String, part :: Part }
@@ -20,22 +21,22 @@ type MessageWithParts =
 
 type RenderConfig = { showHeader :: Boolean }
 
-render :: forall w i. RenderConfig -> MessageWithParts -> HH.HTML w i
-render cfg msg = case msg.info.role of
-  User -> renderUser msg
-  Assistant -> renderAssistant cfg msg
+render :: forall w i. RenderContext -> RenderConfig -> MessageWithParts -> HH.HTML w i
+render ctx cfg msg = case msg.info.role of
+  User -> renderUser ctx msg
+  Assistant -> renderAssistant ctx cfg msg
 
-renderUser :: forall w i. MessageWithParts -> HH.HTML w i
-renderUser msg =
+renderUser :: forall w i. RenderContext -> MessageWithParts -> HH.HTML w i
+renderUser ctx msg =
   HH.div [ HP.class_ (H.ClassName "msg-user") ]
-    (map (\e -> Part.render e.part) visible)
+    (map (\e -> Part.renderWithContext ctx e.id e.part) visible)
   where
   visible = Array.filter (\e -> not (isHidden e.part)) msg.parts
 
-renderAssistant :: forall w i. RenderConfig -> MessageWithParts -> HH.HTML w i
-renderAssistant cfg msg =
+renderAssistant :: forall w i. RenderContext -> RenderConfig -> MessageWithParts -> HH.HTML w i
+renderAssistant ctx cfg msg =
   HH.div [ HP.class_ (H.ClassName "msg-assistant") ]
-    (header <> groupParts visible)
+    (header <> groupParts ctx visible)
   where
   visible = Array.filter (\e -> not (isHidden e.part)) msg.parts
   header = if cfg.showHeader
@@ -54,8 +55,8 @@ renderAssistant cfg msg =
       ]
     else []
 
-groupParts :: forall w i. Array PartEntry -> Array (HH.HTML w i)
-groupParts parts = go parts []
+groupParts :: forall w i. RenderContext -> Array PartEntry -> Array (HH.HTML w i)
+groupParts ctx parts = go parts []
   where
   go arr acc = case Array.uncons arr of
     Nothing -> acc
@@ -64,9 +65,9 @@ groupParts parts = go parts []
           let badges = Array.cons head (Array.takeWhile (\e -> isInline e.part) tail)
               rest = Array.drop (Array.length badges - 1) tail
           in go rest (acc <> [ HH.div [ HP.class_ (H.ClassName "badge-group") ]
-              (map (\e -> Part.renderWithId e.id e.part) badges) ])
+              (map (\e -> Part.renderWithContext ctx e.id e.part) badges) ])
       | otherwise ->
-          go tail (acc <> [ Part.renderWithId head.id head.part ])
+          go tail (acc <> [ Part.renderWithContext ctx head.id head.part ])
 
 isInline :: Part -> Boolean
 isInline (ToolPart r) = r.tool == "glob" || r.tool == "list"

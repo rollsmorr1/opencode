@@ -43,16 +43,14 @@ type State =
 commands :: Array Command
 commands =
   [ { id: "session.new", label: "New Session", shortcut: "Ctrl+N" }
-  , { id: "session.list", label: "Session List", shortcut: "Ctrl+L" }
   , { id: "session.share", label: "Share Session", shortcut: "" }
-  , { id: "session.rename", label: "Rename Session", shortcut: "" }
   , { id: "session.abort", label: "Abort", shortcut: "" }
   , { id: "session.delete", label: "Delete Session", shortcut: "" }
-  , { id: "model.switch", label: "Switch Model", shortcut: "Ctrl+M" }
+  , { id: "session.compact", label: "Compact Session", shortcut: "" }
+  , { id: "session.revert", label: "Revert Session", shortcut: "" }
+  , { id: "model.switch", label: "Switch Model", shortcut: "" }
   , { id: "agent.switch", label: "Switch Agent", shortcut: "" }
   , { id: "settings", label: "Settings", shortcut: "" }
-  , { id: "display.thinking", label: "Toggle Thinking", shortcut: "Ctrl+T" }
-  , { id: "display.sidebar", label: "Toggle Sidebar", shortcut: "Ctrl+B" }
   ]
 
 component :: forall q m. MonadEffect m => H.Component q Input Output m
