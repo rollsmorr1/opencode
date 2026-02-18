@@ -681,19 +681,20 @@ handleAction = case _ of
     Sidebar.OpenSettings -> H.modify_ _ { settingsOpen = true }
 
   HandlePrompt output -> case output of
-    Prompt.Send text _ mentions urlMentions -> do
+    Prompt.Send text images mentions urlMentions -> do
       state <- H.get
       case state.active of
         Nothing -> pure unit
         Just sid -> do
           let fileParts = map (\m -> encodeJson { type: "file", path: m.path }) mentions
               urlParts = map (\u -> encodeJson { type: "url", url: u.url }) urlMentions
+              imageParts = map (\img -> encodeJson { type: "image", image: img.dataUrl }) images
               textWithMentions = if Array.null mentions && Array.null urlMentions then text
                 else text <> "\n\n" <>
                   (if Array.null mentions then "" else "[Referenced files: " <> Data.String.joinWith ", " (map (\m -> "@" <> m.path) mentions) <> "]") <>
                   (if Array.null urlMentions then "" else (if Array.null mentions then "" else "\n") <> "[Referenced URLs: " <> Data.String.joinWith ", " (map (\u -> u.url) urlMentions) <> "]")
           void $ liftAff $ Client.sendPromptFull state.config sid
-            { parts: [ encodeJson { type: "text", text: textWithMentions } ] <> fileParts <> urlParts
+            { parts: [ encodeJson { type: "text", text: textWithMentions } ] <> imageParts <> fileParts <> urlParts
             , model: state.selectedModel
             , agent: Just state.selectedAgent
             }
