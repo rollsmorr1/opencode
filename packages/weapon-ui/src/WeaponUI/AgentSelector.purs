@@ -118,4 +118,13 @@ parseAgent json = case toObject json of
             Right s -> s
             Left _ -> ""
           Nothing -> ""
-    Just { name, description }
+    let mode = case Object.lookup "mode" obj of
+          Just m -> case decodeString m of
+            Right s -> s
+            Left _ -> ""
+          Nothing -> ""
+    let hidden = case Object.lookup "hidden" obj of
+          Just _ -> true
+          Nothing -> false
+    if mode == "subagent" || hidden then Nothing
+    else Just { name, description }
