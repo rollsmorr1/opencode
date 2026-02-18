@@ -131,16 +131,23 @@ function initAsciiBackground() {
   window.addEventListener("resize", resize)
 
   function checkVisibility() {
-    if (document.querySelector(".welcome")) {
+    const splash = document.getElementById("splash")
+    const welcome = document.querySelector(".welcome")
+    if (splash) {
       canvas.classList.add("visible")
+      canvas.style.zIndex = "10000"
+    } else if (welcome) {
+      canvas.classList.add("visible")
+      canvas.style.zIndex = "0"
     } else {
       canvas.classList.remove("visible")
+      canvas.style.zIndex = "0"
     }
   }
 
   checkVisibility()
   const observer = new MutationObserver(checkVisibility)
-  observer.observe(document.getElementById("app"), { childList: true, subtree: true })
+  observer.observe(document.body, { childList: true, subtree: true })
 
   resize()
   raf = requestAnimationFrame(loop)

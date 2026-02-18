@@ -50,6 +50,7 @@ import WeaponUI.Settings as Settings
 import WeaponUI.ProjectBar as ProjectBar
 import WeaponUI.Resize as Resize
 import WeaponUI.Sidebar as Sidebar
+import WeaponUI.Splash as Splash
 import WeaponUI.Storage as Storage
 import WeaponUI.Thread as Thread
 
@@ -438,6 +439,7 @@ handleAction = case _ of
         { cssVar: "--right-panel-width", direction: "right", min: 200, max: 500
         , onEnd: \v -> Storage.set "rightPanelWidth" v
         }
+    liftEffect Splash.dismiss
 
   HandleEvent evt -> case evt of
     ServerConnected ->

@@ -15,9 +15,32 @@
     <link rel="manifest" href="manifest.json" />
   </head>
   <body>
+    <div id="splash">
+      <div class="splash-content">
+        <div class="splash-title">OmegaCode</div>
+        <div class="splash-sub">AI Coding Agent</div>
+      </div>
+    </div>
     <div id="app"></div>
     <script type="module">
       import { main } from "./dist/weapon-ui.js"
+
+      // Splash: enforce minimum display time + wait for app signal
+      ;(function () {
+        const splash = document.getElementById("splash")
+        if (!splash) return
+        const start = Date.now()
+        const MIN_MS = 1200
+        window.__dismissSplash = function () {
+          const elapsed = Date.now() - start
+          const delay = Math.max(0, MIN_MS - elapsed)
+          setTimeout(() => {
+            splash.classList.add("splash-out")
+            splash.addEventListener("animationend", () => splash.remove())
+          }, delay)
+        }
+      })()
+
       main()
 
       document.addEventListener("contextmenu", (e) => {

@@ -57,6 +57,68 @@
   box-sizing: border-box;
 }
 
+/* Splash / loading screen */
+#splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: var(--gray-1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#splash.splash-out {
+  animation: splashOut 0.45s cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+}
+
+.splash-content {
+  position: relative;
+  z-index: 10001;
+  text-align: center;
+  animation: splashContentIn 0.6s cubic-bezier(0, 0, 0.2, 1) both;
+  animation-delay: 0.05s;
+}
+
+.splash-title {
+  font-family: "Space Grotesk", system-ui, sans-serif;
+  font-size: 28px;
+  font-weight: 600;
+  color: #eeeeee;
+  letter-spacing: -0.03em;
+}
+
+.splash-sub {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.22em;
+  color: #484848;
+  margin-top: 10px;
+}
+
+@keyframes splashContentIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes splashOut {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 /* Icons */
 .icon {
   width: 16px;
