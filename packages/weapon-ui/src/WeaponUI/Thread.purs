@@ -4,18 +4,15 @@ import Prelude
 
 import Data.Array as Array
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Maybe (Maybe(..))
 import Data.String as String
 import Effect.Aff.Class (class MonadAff)
-import Effect.Class (liftEffect)
 import Halogen as H
 import Halogen.HTML as HH
 import Halogen.HTML.Properties as HP
-import Halogen.Subscription as HS
 import Weapon.Types (Message, MessageId, Part(..), Role(..), SessionId, ToolState(..))
 import WeaponUI.Message as Message
 import WeaponUI.Part (RenderContext)
-import WeaponUI.VirtualScroll as VS
 
 type PartEntry = { id :: String, part :: Part }
 
@@ -40,46 +37,11 @@ type State =
   , sessionStatus :: Map.Map SessionId String
   , active :: Maybe SessionId
   , status :: String
-  , scrollTop :: Number
-  , viewportHeight :: Number
-  , heights :: Map.Map Int Number
   }
 
 data Action
   = Receive Input
   | Initialize
-  | ScrollUpdate Number Number
-
-estimatedH :: Number
-estimatedH = 120.0
-
-overscanN :: Int
-overscanN = 5
-
-component :: forall q o m. MonadAff m => H.Component q Input o m
-component = H.mkComponent
-  { initialState: \input ->
-      { messages: input.messages
-      , allMessages: input.allMessages
-      , sessionIndex: input.sessionIndex
-      , sessionStatus: input.sessionStatus
-      , active: input.active
-      , status: input.status
-      , scrollTop: 0.0
-      , viewportHeight: 800.0
-      , heights: Map.empty
-      }
-  , render
-  , eval: H.mkEval H.defaultEval
-      { handleAction = handleAction
-      , initialize = Just Initialize
-      , receive = Just <<< Receive
-      }
-  }
-
-data Segment
-  = MsgSegment { showHeader :: Boolean, msg :: MessageWithParts }
-  | ActivitySegment (Array MessageWithParts)
 
 foreign import buildSegmentsImpl ::
   Array MessageWithParts ->
@@ -90,13 +52,27 @@ foreign import buildSegmentsImpl ::
   (Array MessageWithParts -> Segment) ->
   Array Segment
 
-foreign import computeVisible ::
-  (Int -> Number) ->
-  Int ->
-  Number ->
-  Number ->
-  Int ->
-  { start :: Int, end :: Int, topH :: Number, bottomH :: Number }
+data Segment
+  = MsgSegment { showHeader :: Boolean, msg :: MessageWithParts }
+  | ActivitySegment (Array MessageWithParts)
+
+component :: forall q o m. MonadAff m => H.Component q Input o m
+component = H.mkComponent
+  { initialState: \input ->
+      { messages: input.messages
+      , allMessages: input.allMessages
+      , sessionIndex: input.sessionIndex
+      , sessionStatus: input.sessionStatus
+      , active: input.active
+      , status: input.status
+      }
+  , render
+  , eval: H.mkEval H.defaultEval
+      { handleAction = handleAction
+      , initialize = Just Initialize
+      , receive = Just <<< Receive
+      }
+  }
 
 render :: forall m. State -> H.ComponentHTML Action () m
 render state = case state.active of
@@ -108,19 +84,9 @@ render state = case state.active of
   Just _ ->
     let ctx = { allMessages: state.allMessages, sessionIndex: state.sessionIndex, sessionStatus: state.sessionStatus }
         segments = buildSegments state.messages
-        total = Array.length segments
-        vr = computeVisible
-          (\i -> fromMaybe estimatedH (Map.lookup i state.heights))
-          total state.scrollTop state.viewportHeight overscanN
-        visible = Array.slice vr.start (min (vr.end + 1) total) segments
     in HH.div [ HP.class_ (H.ClassName "messages") ]
         ([ busy ]
-         <> [ HH.div [ HP.attr (H.AttrName "style") ("height:" <> show vr.topH <> "px") ] [] ]
-         <> Array.mapWithIndex (\i seg ->
-              HH.div [ HP.attr (H.AttrName "data-virt-idx") (show (vr.start + i)) ]
-                [ renderSegment ctx seg ]
-            ) visible
-         <> [ HH.div [ HP.attr (H.AttrName "style") ("height:" <> show vr.bottomH <> "px") ] [] ]
+         <> map (renderSegment ctx) segments
          <> activity)
   where
   busy = if state.status /= "idle"
@@ -213,28 +179,9 @@ reasoningLine entry = case entry.part of
 
 handleAction :: forall o m. MonadAff m => Action -> H.HalogenM State Action () o m Unit
 handleAction = case _ of
-  Initialize -> do
-    { emitter, listener } <- liftEffect HS.create
-    void $ liftEffect $ VS.initVirtualScroll \scrollTop viewportH ->
-      HS.notify listener (ScrollUpdate scrollTop viewportH)
-    void $ H.subscribe emitter
+  Initialize -> pure unit
 
-  ScrollUpdate scrollTop viewportH -> do
-    raw <- liftEffect VS.getHeights
-    let heights = Array.foldl (\acc e -> Map.insert e.idx e.height acc) Map.empty raw
-    H.modify_ \s -> s
-      { scrollTop = scrollTop
-      , viewportHeight = viewportH
-      , heights = Map.union heights s.heights
-      }
-
-  Receive input -> do
-    state <- H.get
-    let sessionChanged = state.active /= input.active
-        gotNewContent = Array.length input.messages > Array.length state.messages
-    when sessionChanged do
-      liftEffect VS.clearHeights
-      liftEffect VS.scrollToBottom
+  Receive input ->
     H.modify_ \s -> s
       { messages = input.messages
       , allMessages = input.allMessages
@@ -242,7 +189,4 @@ handleAction = case _ of
       , sessionStatus = input.sessionStatus
       , active = input.active
       , status = input.status
-      , heights = if sessionChanged then Map.empty else s.heights
       }
-    when (gotNewContent && input.status /= "idle") $
-      liftEffect VS.scrollToBottom
