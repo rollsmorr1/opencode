@@ -84,7 +84,13 @@ renderWithContext ctx partId = case _ of
             [ HP.src r.url
             , HP.alt (fromMaybe "Image" r.filename)
             , HP.class_ (H.ClassName "image-preview")
+            , HP.attr (H.AttrName "onclick") "this.parentElement.classList.add('expanded')"
             ]
+        , HH.div
+            [ HP.class_ (H.ClassName "image-overlay")
+            , HP.attr (H.AttrName "onclick") "this.parentElement.classList.remove('expanded')"
+            ]
+            [ HH.img [ HP.src r.url, HP.alt (fromMaybe "Image" r.filename), HP.class_ (H.ClassName "image-full") ] ]
         ]
       else
         -- Non-image file: show filename/URL info
