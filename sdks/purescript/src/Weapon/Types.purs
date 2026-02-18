@@ -148,7 +148,7 @@ data Part
       , time :: Maybe Json
       }
   | ReasoningPart { text :: String }
-  | FilePart { path :: String, content :: Maybe String }
+  | FilePart { mime :: String, url :: String, filename :: Maybe String }
   | StepStartPart { snapshot :: Maybe String }
   | StepFinishPart { cost :: Maybe Number, tokens :: Maybe TokenUsage }
   | PatchPart { files :: Array String, hash :: Maybe String }
@@ -164,7 +164,7 @@ instance EncodeJson Part where
   encodeJson (TextPart r) = encodeJson { type: "text", text: r.text }
   encodeJson (ToolPart r) = encodeJson { type: "tool", id: r.id, tool: r.tool, state: r.state, input: r.input, output: r.output, metadata: r.metadata, time: r.time }
   encodeJson (ReasoningPart r) = encodeJson { type: "reasoning", text: r.text }
-  encodeJson (FilePart r) = encodeJson { type: "file", path: r.path, content: r.content }
+  encodeJson (FilePart r) = encodeJson { type: "file", mime: r.mime, url: r.url, filename: r.filename }
   encodeJson (StepStartPart r) = encodeJson { type: "step-start", snapshot: r.snapshot }
   encodeJson (StepFinishPart r) = encodeJson { type: "step-finish", cost: r.cost }
   encodeJson (PatchPart r) = encodeJson { type: "patch", files: r.files, hash: r.hash }
@@ -215,14 +215,16 @@ instance DecodeJson Part where
         text <- decodeString textJson
         Right (ReasoningPart { text })
       "file" -> do
-        pathJson <- note (AtKey "path" MissingValue) (Object.lookup "path" obj)
-        path <- decodeString pathJson
-        let content = case Object.lookup "content" obj of
-              Just c -> case decodeString c of
+        mimeJson <- note (AtKey "mime" MissingValue) (Object.lookup "mime" obj)
+        mime <- decodeString mimeJson
+        urlJson <- note (AtKey "url" MissingValue) (Object.lookup "url" obj)
+        url <- decodeString urlJson
+        let filename = case Object.lookup "filename" obj of
+              Just f -> case decodeString f of
                 Right s -> Just s
                 Left _ -> Nothing
               Nothing -> Nothing
-        Right (FilePart { path, content })
+        Right (FilePart { mime, url, filename })
       "step-start" -> do
         let snapshot = case Object.lookup "snapshot" obj of
               Just s -> case decodeString s of

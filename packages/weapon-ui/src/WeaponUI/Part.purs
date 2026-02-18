@@ -77,30 +77,22 @@ renderWithContext ctx partId = case _ of
       [ HH.text r.text ]
 
   FilePart r ->
-    let content = case r.content of
-          Just c | c /= "" -> c
-          _ -> ""
-        lines = if content == "" then 0
-                else Array.length (String.split (String.Pattern "\n") content)
-        ext = fileExt r.path
-        lang = extToLang ext
-    in HH.details
-        ([ HP.class_ (H.ClassName "part-file") ] <> if lines <= 30 && content /= "" then [ HP.attr (H.AttrName "open") "" ] else [])
-        [ HH.summary [ HP.class_ (H.ClassName "file-header") ]
-            [ chevron
-            , HH.span [ HP.class_ (H.ClassName "file-path") ] [ HH.text r.path ]
-            , if ext /= ""
-                then HH.span [ HP.class_ (H.ClassName "file-ext") ] [ HH.text ext ]
-                else HH.text ""
-            , if lines > 0
-                then HH.span [ HP.class_ (H.ClassName "file-lines") ] [ HH.text (show lines <> " lines") ]
-                else HH.text ""
+    -- Check if this is an image based on mime type
+    if String.take 6 r.mime == "image/"
+      then HH.div [ HP.class_ (H.ClassName "part-image") ]
+        [ HH.img
+            [ HP.src r.url
+            , HP.alt (fromMaybe "Image" r.filename)
+            , HP.class_ (H.ClassName "image-preview")
             ]
-        , if content /= ""
-            then HH.pre [ HP.class_ (H.ClassName "file-code") ]
-              [ HH.code [ HP.class_ (H.ClassName ("language-" <> lang)) ] [ HH.text content ] ]
-            else HH.text ""
         ]
+      else
+        -- Non-image file: show filename/URL info
+        let name = fromMaybe r.url r.filename
+        in HH.div [ HP.class_ (H.ClassName "part-file") ]
+            [ HH.span [ HP.class_ (H.ClassName "file-path") ] [ HH.text name ]
+            , HH.span [ HP.class_ (H.ClassName "file-ext") ] [ HH.text r.mime ]
+            ]
 
   PatchPart r ->
     if Array.null r.files then hidden

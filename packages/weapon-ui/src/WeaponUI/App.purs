@@ -406,14 +406,19 @@ handleAction = case _ of
           Nothing -> pure unit
           Just sid -> loadMessages sid
     case savedModel of
-      Just m -> case Data.String.split (Data.String.Pattern "/") m of
-        parts | Array.length parts == 2 ->
-          H.modify_ _ { selectedModel = Just { providerID: fromMaybe "" (Array.index parts 0), modelID: fromMaybe "" (Array.index parts 1) } }
-        _ -> pure unit
-      Nothing -> pure unit
+      Just m -> case Data.String.indexOf (Data.String.Pattern "/") m of
+        Just idx -> do
+          let providerID = Data.String.take idx m
+              modelID = Data.String.drop (idx + 1) m
+          liftEffect $ Console.log $ "Restoring model: providerID=" <> providerID <> " modelID=" <> modelID
+          H.modify_ _ { selectedModel = Just { providerID, modelID } }
+        Nothing -> liftEffect $ Console.log $ "Invalid model format (no slash): " <> m
+      Nothing -> liftEffect $ Console.log "No saved model found"
     case savedAgent of
-      Just a -> H.modify_ _ { selectedAgent = a }
-      Nothing -> pure unit
+      Just a -> do
+        liftEffect $ Console.log $ "Restoring agent: " <> a
+        H.modify_ _ { selectedAgent = a }
+      Nothing -> liftEffect $ Console.log "No saved agent found"
     savedSidebar <- liftEffect $ Storage.get "sidebarVisible"
     savedFileTree <- liftEffect $ Storage.get "fileTreeOpen"
     case savedSidebar of
