@@ -32,9 +32,10 @@ renderMarkdown text =
     []
 
 renderStreamingMarkdown :: forall w i. String -> String -> HH.HTML w i
-renderStreamingMarkdown partId _ =
+renderStreamingMarkdown partId text =
   HH.div
     [ HP.class_ (H.ClassName "markdown-content")
     , HP.attr (H.AttrName "data-stream-id") partId
+    , innerHTML (parseMarkdown text)
     ]
     []
