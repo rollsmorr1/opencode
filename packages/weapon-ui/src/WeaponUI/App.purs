@@ -905,7 +905,12 @@ upsertPartById pid part parts =
       idx = Array.findIndex (\e -> e.id == pid) parts
   in case idx of
     Just i -> fromMaybe parts (Array.updateAt i entry parts)
-    Nothing -> Array.snoc parts entry
+    Nothing -> insertSorted entry parts
+  where
+  -- Insert entry at correct position to maintain sorted order by ID
+  insertSorted e arr =
+    let insertIdx = Array.length $ Array.takeWhile (\x -> x.id < e.id) arr
+    in fromMaybe (Array.snoc arr e) (Array.insertAt insertIdx e arr)
 
 streamPartToDOM :: String -> Part -> Effect.Effect Unit
 streamPartToDOM partId = case _ of
