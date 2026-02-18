@@ -52,8 +52,12 @@ render state = case state.active of
       ]
   Just _ ->
     HH.div [ HP.class_ (H.ClassName "messages") ]
-      (map renderSegment (buildSegments state.messages) <> activity)
+      ([ busy ] <> map renderSegment (buildSegments state.messages) <> activity)
   where
+  busy = if state.status /= "idle"
+    then HH.div [ HP.class_ (H.ClassName "thread-progress") ]
+        [ HH.div [ HP.class_ (H.ClassName "thread-progress-bar") ] [] ]
+    else HH.text ""
   activity = if state.status /= "idle"
     then [ HH.div [ HP.class_ (H.ClassName "thread-activity") ]
         [ HH.div [ HP.class_ (H.ClassName "activity-dot") ] []

@@ -5,7 +5,7 @@
   "main": "electron/main.js",
   "scripts": {
     "build": "spago build && npm run bundle",
-    "bundle": "esbuild output/WeaponUI.Main/index.js --bundle --outfile=dist/weapon-ui.js --format=esm --platform=browser --external:node:http --external:node:https && esbuild stream.js --bundle --outfile=dist/stream.js --format=esm --platform=browser",
+    "bundle": "esbuild output/WeaponUI.Main/index.js --bundle --outfile=dist/weapon-ui.js --format=esm --platform=browser --external:node:http --external:node:https",
     "dev": "spago build --watch",
     "start": "npm run build && electron .",
     "electron": "electron .",

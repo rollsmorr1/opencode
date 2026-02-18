@@ -7,7 +7,7 @@ import Data.Argonaut.Core (toObject)
 import Foreign.Object as Object
 import Data.Array as Array
 import Data.Either (Either(..))
-import Data.Foldable (foldMap)
+import Data.Foldable (foldMap, for_)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Tuple (Tuple(..))
@@ -282,7 +282,7 @@ render state =
         Nothing -> "idle"
         Just sid -> fromMaybe "idle" (Map.lookup sid state.sessionStatus)
     , cost: state.cost
-    , mode: state.mode
+    , mode: if state.mode == "" then Data.String.toUpper state.selectedAgent else state.mode
     , permissions: Array.length state.permissions
     , tokens: state.tokens
     }
@@ -527,7 +527,7 @@ handleAction = case _ of
         Just sid -> void $ liftAff $ Client.sendPromptFull state.config sid
           { parts: [ encodeJson { type: "text", text } ]
           , model: state.selectedModel
-          , agent: if state.selectedAgent == "build" then Nothing else Just state.selectedAgent
+          , agent: Just state.selectedAgent
           }
     Prompt.Shell cmd -> do
       state <- H.get
@@ -555,7 +555,7 @@ handleAction = case _ of
   HandleQuestion output -> case output of
     Question.Answer id answers -> do
       state <- H.get
-      void $ liftAff $ Client.replyQuestion state.config id (map (\a -> { answer: a }) answers)
+      void $ liftAff $ Client.replyQuestion state.config id [answers]
       H.modify_ \s -> s { questions = Array.filter (\q -> q.id /= id) s.questions }
     Question.Reject id -> do
       state <- H.get
@@ -643,6 +643,9 @@ handleAction = case _ of
         let decoded = Array.mapMaybe decodeEnvelope raw
         let indexed = Map.fromFoldable $ map (\m -> Tuple m.info.id m) decoded
         H.modify_ \s -> s { messages = Map.union indexed s.messages }
+        liftEffect $ for_ decoded \msg ->
+          for_ msg.parts \entry ->
+            streamPartToDOM entry.id entry.part
   
 
 decodeEnvelope :: Client.MessageEnvelope -> Maybe MessageWithParts
