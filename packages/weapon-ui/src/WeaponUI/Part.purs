@@ -23,6 +23,18 @@ import WeaponUI.Markdown (renderMarkdown, renderStreamingMarkdown)
 chevron :: forall w i. HH.HTML w i
 chevron = HH.span [ HP.class_ (H.ClassName "expand-chevron") ] [ Icon.iconSm "chevron-right" ]
 
+hidden :: forall w i. HH.HTML w i
+hidden = HH.span [ HP.class_ (H.ClassName "sr-only") ] []
+
+isLoading :: ToolState -> Boolean
+isLoading Pending = true
+isLoading Running = true
+isLoading _ = false
+
+loadingBar :: forall w i. HH.HTML w i
+loadingBar = HH.div [ HP.class_ (H.ClassName "tool-loading-bar") ]
+  [ HH.div [ HP.class_ (H.ClassName "tool-loading-bar-fill") ] [] ]
+
 type ToolRecord =
   { id :: String
   , tool :: String
@@ -91,7 +103,7 @@ renderWithContext ctx partId = case _ of
         ]
 
   PatchPart r ->
-    if Array.null r.files then HH.text ""
+    if Array.null r.files then hidden
     else HH.div [ HP.class_ (H.ClassName "tool-diff") ]
       [ HH.div [ HP.class_ (H.ClassName "tool-diff-header") ]
           [ HH.span [ HP.class_ (H.ClassName "tool-dot-sm completed") ] []
@@ -108,7 +120,7 @@ renderWithContext ctx partId = case _ of
         , HH.span [ HP.class_ (H.ClassName "tool-label") ] [ HH.text "agent" ]
         , HH.span [ HP.class_ (H.ClassName "tool-detail") ] [ HH.text a ]
         ]
-      Nothing -> HH.text ""
+      Nothing -> hidden
 
   CompactionPart _ ->
     HH.div [ HP.class_ (H.ClassName "compaction-divider") ]
@@ -155,10 +167,10 @@ renderWithContext ctx partId = case _ of
           ]
       ]
 
-  StepStartPart _ -> HH.text ""
-  StepFinishPart _ -> HH.text ""
-  SnapshotPart _ -> HH.text ""
-  UnknownPart _ -> HH.text ""
+  StepStartPart _ -> hidden
+  StepFinishPart _ -> hidden
+  SnapshotPart _ -> hidden
+  UnknownPart _ -> hidden
 
 -- Tool-specific rendering
 renderTool :: forall w i. RenderContext -> ToolRecord -> HH.HTML w i
@@ -192,7 +204,6 @@ renderBadge r =
     , HH.text (if label == "" then r.tool else label)
     ]
 
--- Expandable file read with content preview
 renderRead :: forall w i. ToolRecord -> HH.HTML w i
 renderRead r =
   let path = str "filePath" r.input
@@ -208,7 +219,8 @@ renderRead r =
       [ HH.summary [ HP.class_ (H.ClassName "tool-read-summary") ]
           [ chevron
           , HH.span [ HP.class_ (H.ClassName "tool-read-icon") ] [ Icon.iconSm "eye" ]
-          , HH.span [ HP.class_ (H.ClassName "tool-read-path") ] [ HH.text label ]
+          , HH.span [ HP.class_ (H.ClassName "tool-read-path"), HP.attr (H.AttrName "data-tool-stream") (r.id <> ":path") ]
+              [ HH.text (if label /= "" then label else if isLoading r.state then "..." else "") ]
           , if lineInfo /= ""
               then HH.span [ HP.class_ (H.ClassName "tool-read-lines") ] [ HH.text lineInfo ]
               else HH.text ""
@@ -216,7 +228,8 @@ renderRead r =
       , if content /= ""
           then HH.pre [ HP.class_ (H.ClassName "tool-read-content") ]
             [ HH.code_ [ HH.text content ] ]
-          else HH.text ""
+        else if isLoading r.state then loadingBar
+        else HH.text ""
       ]
 
 extractReadContent :: String -> String
@@ -256,17 +269,21 @@ renderDiff r =
   let path = str "filePath" r.input
       old = str "oldString" r.input
       new = str "newString" r.input
+      hasDiff = old /= "" || new /= ""
       entries = Diff.diffArrays (String.split (String.Pattern "\n") old) (String.split (String.Pattern "\n") new)
   in HH.details
       [ HP.class_ (H.ClassName "tool-diff"), HP.attr (H.AttrName "open") "" ]
       [ HH.summary [ HP.class_ (H.ClassName "tool-diff-header") ]
           [ chevron
           , HH.span [ HP.classes [ H.ClassName "tool-dot-sm", H.ClassName (stateClass r.state) ] ] []
-          , HH.span [ HP.class_ (H.ClassName "tool-diff-path") ] [ HH.text path ]
+          , HH.span [ HP.class_ (H.ClassName "tool-diff-path"), HP.attr (H.AttrName "data-tool-stream") (r.id <> ":path") ]
+              [ HH.text (if path /= "" then path else if isLoading r.state then "..." else "") ]
           , HH.span [ HP.class_ (H.ClassName "tool-diff-status") ] [ HH.text (stateLabel r.state) ]
           ]
-      , HH.div [ HP.class_ (H.ClassName "tool-diff-body") ]
+      , if hasDiff then HH.div [ HP.class_ (H.ClassName "tool-diff-body") ]
           (map renderDiffEntry entries)
+        else if isLoading r.state then loadingBar
+        else HH.text ""
       ]
 
 renderDiffEntry :: forall w i. Diff.DiffEntry -> HH.HTML w i
@@ -282,7 +299,6 @@ renderDiffEntry entry =
         [ HH.text (if entry.text == "" then " " else entry.text) ]
     ]
 
--- Write file block
 renderWrite :: forall w i. ToolRecord -> HH.HTML w i
 renderWrite r =
   let path = str "filePath" r.input
@@ -291,7 +307,8 @@ renderWrite r =
       [ HH.summary [ HP.class_ (H.ClassName "tool-diff-header") ]
           [ chevron
           , HH.span [ HP.classes [ H.ClassName "tool-dot-sm", H.ClassName (stateClass r.state) ] ] []
-          , HH.span [ HP.class_ (H.ClassName "tool-diff-path") ] [ HH.text (lastSegment path) ]
+          , HH.span [ HP.class_ (H.ClassName "tool-diff-path"), HP.attr (H.AttrName "data-tool-stream") (r.id <> ":path") ]
+              [ HH.text (if path /= "" then lastSegment path else if isLoading r.state then "..." else "") ]
           , HH.span [ HP.class_ (H.ClassName "tool-diff-label") ] [ HH.text "created" ]
           , HH.span [ HP.class_ (H.ClassName "tool-diff-status") ] [ HH.text (stateLabel r.state) ]
           ]
@@ -303,10 +320,10 @@ renderWrite r =
                     [ HH.text (String.take 500 content <> if String.length content > 500 then "\n..." else "") ]
                 ]
             ]
-          else HH.text ""
+        else if isLoading r.state then loadingBar
+        else HH.text ""
       ]
 
--- Terminal block for bash
 renderTerminal :: forall w i. ToolRecord -> HH.HTML w i
 renderTerminal r =
   let cmd = str "command" r.input
@@ -319,13 +336,14 @@ renderTerminal r =
       status = case r.state of
         Completed | exit /= "" && exit /= "0" -> "Exit " <> exit
         _ -> terminalStatus r.state
+      label = if desc /= "" && desc /= cmd then desc else cmd
   in HH.details
       [ HP.class_ (H.ClassName "tool-terminal"), HP.attr (H.AttrName "open") "" ]
       [ HH.summary [ HP.class_ (H.ClassName "tool-terminal-header") ]
           [ chevron
           , HH.span [ HP.class_ (H.ClassName "tool-terminal-prompt") ] [ HH.text "$ " ]
-          , HH.span [ HP.class_ (H.ClassName "tool-terminal-cmd") ]
-              [ HH.text (if desc /= "" && desc /= cmd then desc else cmd) ]
+          , HH.span [ HP.class_ (H.ClassName "tool-terminal-cmd"), HP.attr (H.AttrName "data-tool-stream") (r.id <> ":cmd") ]
+              [ HH.text (if label /= "" then label else if isLoading r.state then "..." else "") ]
           , if duration /= ""
               then HH.span [ HP.class_ (H.ClassName "tool-terminal-duration") ] [ HH.text duration ]
               else HH.text ""
@@ -339,7 +357,8 @@ renderTerminal r =
       , if out /= ""
           then HH.pre [ HP.class_ (H.ClassName "tool-terminal-output") ]
             [ HH.code_ [ HH.text out ] ]
-          else HH.text ""
+        else if r.state == Running then loadingBar
+        else HH.text ""
       ]
 
 -- Todo checklist for todowrite/todoread
@@ -468,7 +487,6 @@ parseAnswers = case _ of
       Left _ -> Nothing) arr
     Left _ -> []
 
--- Expandable search results for grep/glob/codesearch
 renderSearch :: forall w i. ToolRecord -> HH.HTML w i
 renderSearch r =
   let pattern = toolSubtitle r.tool r.input
@@ -486,7 +504,8 @@ renderSearch r =
           [ chevron
           , HH.span [ HP.classes [ H.ClassName "tool-dot-sm", H.ClassName (stateClass r.state) ] ] []
           , HH.span [ HP.class_ (H.ClassName "tool-search-label") ] [ HH.text r.tool ]
-          , HH.span [ HP.class_ (H.ClassName "tool-search-pattern") ] [ HH.text ("\"" <> pattern <> "\"") ]
+          , HH.span [ HP.class_ (H.ClassName "tool-search-pattern"), HP.attr (H.AttrName "data-tool-stream") (r.id <> ":pattern") ]
+              [ HH.text (if pattern /= "" then "\"" <> pattern <> "\"" else if isLoading r.state then "..." else "") ]
           , if countLabel /= ""
               then HH.span [ HP.class_ (H.ClassName "tool-search-count") ] [ HH.text countLabel ]
               else HH.text ""
@@ -494,7 +513,8 @@ renderSearch r =
       , if out /= "" && out /= "No files found"
           then HH.pre [ HP.class_ (H.ClassName "tool-search-output") ]
             [ HH.code_ [ HH.text out ] ]
-          else HH.text ""
+        else if isLoading r.state then loadingBar
+        else HH.text ""
       ]
 
 -- Task tool with child session activity
@@ -563,13 +583,14 @@ renderChildPart cp = case cp.tag of
       , HH.span [ HP.class_ (H.ClassName "task-child-detail") ] [ HH.text cp.detail ]
       ]
 
--- Default one-liner for unknown tools
 renderDefault :: forall w i. ToolRecord -> HH.HTML w i
 renderDefault r =
-  HH.div [ HP.class_ (H.ClassName "tool-line") ]
+  let detail = toolSubtitle r.tool r.input
+  in HH.div [ HP.class_ (H.ClassName "tool-line") ]
     [ HH.span [ HP.classes [ H.ClassName "tool-dot", H.ClassName (stateClass r.state) ] ] []
     , HH.span [ HP.class_ (H.ClassName "tool-label") ] [ HH.text r.tool ]
-    , HH.span [ HP.class_ (H.ClassName "tool-detail") ] [ HH.text (toolSubtitle r.tool r.input) ]
+    , HH.span [ HP.class_ (H.ClassName "tool-detail") ]
+        [ HH.text (if detail /= "" then detail else if isLoading r.state then "..." else "") ]
     ]
 
 -- Helpers

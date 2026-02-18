@@ -14,6 +14,7 @@ foreign import updateStreamElement :: String -> String -> Effect Unit
 foreign import getStreamCache :: String -> Effect String
 foreign import clearStreamBuffer :: Effect Unit
 foreign import flushStreamSync :: Effect Unit
+foreign import updateToolStreamElement :: String -> String -> String -> Effect Unit
 
 -- Create an innerHTML property
 innerHTML :: forall r i. String -> HH.IProp r i

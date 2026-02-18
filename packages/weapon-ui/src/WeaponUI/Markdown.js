@@ -77,3 +77,39 @@ export const flushStreamSync = () => {
   }
   writePending()
 }
+
+const toolBuffer = {}
+const pendingToolIds = new Set()
+let toolRafId = null
+
+function writeToolPending() {
+  for (const key of pendingToolIds) {
+    const el = document.querySelector(`[data-tool-stream="${key}"]`)
+    if (el) {
+      const val = toolBuffer[key]
+      if (el._lastLen !== val.length) {
+        el.textContent = val
+        el._lastLen = val.length
+      }
+    }
+  }
+  pendingToolIds.clear()
+}
+
+function flushToolStream() {
+  toolRafId = null
+  writeToolPending()
+}
+
+function scheduleToolFlush() {
+  if (toolRafId === null) {
+    toolRafId = requestAnimationFrame(flushToolStream)
+  }
+}
+
+export const updateToolStreamElement = (partId) => (field) => (text) => () => {
+  const key = partId + ":" + field
+  toolBuffer[key] = text
+  pendingToolIds.add(key)
+  scheduleToolFlush()
+}

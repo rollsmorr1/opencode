@@ -57,6 +57,10 @@
   box-sizing: border-box;
 }
 
+.sr-only {
+  display: none;
+}
+
 /* Splash / loading screen */
 #splash {
   position: fixed;
@@ -577,12 +581,6 @@ body {
   contain: layout style;
 }
 
-/* Virtualized items: defer rendering of off-screen content */
-[data-virt-idx] {
-  content-visibility: auto;
-  contain-intrinsic-size: 0 120px;
-}
-
 /* User message — card style */
 .msg-user {
   background: var(--bg-elevated);
@@ -596,25 +594,20 @@ body {
 
 .msg-user + .msg-assistant,
 .msg-assistant + .msg-user {
-  margin-top: 32px;
+  margin-top: 28px;
 }
 
-/* Assistant message — clean, no box */
+/* Assistant message — flex column for predictable spacing */
 .msg-assistant {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   padding: 8px 0;
-}
-
-.msg-assistant > :empty {
-  display: none;
-}
-
-.msg-assistant > * + * {
-  margin-top: 14px;
 }
 
 .msg-assistant > .part-text + .part-text,
 .msg-assistant > .badge-group + .badge-group {
-  margin-top: 6px;
+  margin-top: -6px;
 }
 
 .msg-assistant + .msg-assistant {
@@ -626,7 +619,6 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 14px;
 }
 
 .msg-model {
@@ -643,6 +635,7 @@ body {
 
 /* Parts */
 .part-text {
+  overflow: hidden;
   word-break: break-word;
   font-family: var(--font-body);
   font-size: 14px;
@@ -813,7 +806,6 @@ body {
 
 /* Activity group — collapsed thinking + tools */
 .activity-group {
-  margin: 6px 0;
 }
 
 .activity-summary {
@@ -906,6 +898,37 @@ body {
 .tool-dot.error,
 .tool-dot-sm.error {
   background: var(--error);
+}
+
+.tool-dot.pending,
+.tool-dot-sm.pending {
+  background: var(--fg-dim);
+  animation: pulse 1.8s ease-in-out infinite;
+}
+
+.tool-loading-bar {
+  height: 2px;
+  background: var(--border);
+  border-radius: 1px;
+  overflow: hidden;
+  margin: 8px 14px 10px;
+}
+
+.tool-loading-bar-fill {
+  height: 100%;
+  width: 40%;
+  background: var(--fg-dim);
+  border-radius: 1px;
+  animation: tool-loading-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes tool-loading-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
 }
 
 .tool-label {
@@ -1288,7 +1311,8 @@ details[open] > summary .expand-chevron {
 }
 
 .todo-completed .todo-icon .icon-sm {
-  filter: brightness(0) saturate(100%) invert(67%) sepia(63%) saturate(450%) hue-rotate(93deg) brightness(95%) contrast(92%);
+  filter: brightness(0) saturate(100%) invert(67%) sepia(63%) saturate(450%) hue-rotate(93deg) brightness(95%)
+    contrast(92%);
 }
 
 .todo-completed .todo-content {
@@ -1944,6 +1968,23 @@ details[open] > summary .expand-chevron {
 .mention-chip-remove .icon-sm {
   width: 10px;
   height: 10px;
+}
+
+/* URL mention chips */
+.url-chip {
+  background: rgba(0, 150, 136, 0.15);
+  border-color: rgba(0, 150, 136, 0.3);
+  color: #26a69a;
+}
+
+.url-chip:hover {
+  border-color: rgba(0, 150, 136, 0.5);
+  color: #4db6ac;
+}
+
+.url-chip .icon-sm {
+  filter: brightness(0) saturate(100%) invert(56%) sepia(38%) saturate(532%) hue-rotate(127deg) brightness(96%)
+    contrast(89%);
 }
 
 /* @-mention tags in rendered messages */
@@ -3601,7 +3642,6 @@ details[open] > summary .expand-chevron {
   color: var(--fg-dim);
   padding: 2px 12px;
 }
-
 
 /* Right Panel with tabs */
 .right-panel {

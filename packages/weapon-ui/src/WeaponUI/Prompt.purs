@@ -36,6 +36,8 @@ type ImageAttachment =
 
 type FileMention = { path :: String, name :: String }
 
+type UrlMention = { url :: String, display :: String }
+
 type MentionItem = { name :: String, path :: String, nodeType :: String }
 
 type Input =
@@ -48,7 +50,7 @@ type Input =
   }
 
 data Output
-  = Send String (Array ImageAttachment) (Array FileMention)
+  = Send String (Array ImageAttachment) (Array FileMention) (Array UrlMention)
   | Shell String
   | SlashCommand String
   | OpenModelSelector
@@ -62,6 +64,7 @@ data Action
   | AttachImage ImageData
   | RemoveImage AttachmentId
   | RemoveMention String
+  | RemoveUrlMention String
   | ClickSend
   | ClickModel
   | ClickAgent
@@ -82,6 +85,7 @@ type State =
   , attachments :: Array ImageAttachment
   , nextId :: Int
   , mentions :: Array FileMention
+  , urlMentions :: Array UrlMention
   , mentionOpen :: Boolean
   , mentionQuery :: String
   , mentionStart :: Int
@@ -105,6 +109,7 @@ component = H.mkComponent
       , attachments: []
       , nextId: 0
       , mentions: []
+      , urlMentions: []
       , mentionOpen: false
       , mentionQuery: ""
       , mentionStart: 0
@@ -124,6 +129,7 @@ render state =
   HH.div [ HP.class_ (H.ClassName "prompt") ]
     [ renderAttachments state.attachments
     , renderMentions state.mentions
+    , renderUrlMentions state.urlMentions
     , if state.mentionOpen then renderMentionPopup state else HH.text ""
     , HH.div [ HP.class_ (H.ClassName "prompt-box") ]
         [ HH.textarea
@@ -163,7 +169,7 @@ render state =
     ]
   where
   disabled = state.busy || state.active == Nothing
-  hasContent = state.text /= "" || not (Array.null state.attachments) || not (Array.null state.mentions)
+  hasContent = state.text /= "" || not (Array.null state.attachments) || not (Array.null state.mentions) || not (Array.null state.urlMentions)
   sendDisabled = disabled || not hasContent
   placeholder = case state.active of
     Nothing -> "Select a session"
@@ -223,6 +229,24 @@ renderMentionChip m =
     , HH.button
         [ HP.class_ (H.ClassName "mention-chip-remove")
         , HE.onClick \_ -> RemoveMention m.path
+        ]
+        [ Icon.iconSm "x" ]
+    ]
+
+renderUrlMentions :: forall m. Array UrlMention -> H.ComponentHTML Action () m
+renderUrlMentions [] = HH.text ""
+renderUrlMentions urls =
+  HH.div [ HP.class_ (H.ClassName "prompt-mentions") ]
+    (map renderUrlChip urls)
+
+renderUrlChip :: forall m. UrlMention -> H.ComponentHTML Action () m
+renderUrlChip u =
+  HH.div [ HP.class_ (H.ClassName "mention-chip url-chip") ]
+    [ Icon.iconSm "link"
+    , HH.span [ HP.class_ (H.ClassName "mention-chip-name") ] [ HH.text u.display ]
+    , HH.button
+        [ HP.class_ (H.ClassName "mention-chip-remove")
+        , HE.onClick \_ -> RemoveUrlMention u.url
         ]
         [ Icon.iconSm "x" ]
     ]
@@ -308,12 +332,28 @@ handleAction = case _ of
         _ -> pure unit
 
   HandlePaste ev -> do
-    mImg <- liftAff clipboardReadImage
-    case mImg of
-      Just imgData -> do
+    -- Check for URL first (synchronously) before the async image check
+    -- Skip URL detection if Shift is held (Ctrl+Shift+V = paste as plain text)
+    let shiftHeld = Mention.isShiftKey ev
+    mText <- liftEffect $ Mention.getClipboardText ev
+    case mText of
+      Just text | Mention.isUrl text && not shiftHeld -> do
         liftEffect $ Event.preventDefault (CE.toEvent ev)
-        handleAction (AttachImage imgData)
-      Nothing -> pure unit
+        let trimmed = String.trim text
+        let display = Mention.getUrlDisplay trimmed
+        let urlMention = { url: trimmed, display }
+        state <- H.get
+        let alreadyAdded = Array.any (\u -> u.url == trimmed) state.urlMentions
+        when (not alreadyAdded) do
+          H.modify_ \s -> s { urlMentions = s.urlMentions <> [urlMention] }
+      _ -> do
+        -- Not a URL (or Shift held), check for image
+        mImg <- liftAff clipboardReadImage
+        case mImg of
+          Just imgData -> do
+            liftEffect $ Event.preventDefault (CE.toEvent ev)
+            handleAction (AttachImage imgData)
+          Nothing -> pure unit
 
   AttachImage imgData -> do
     state <- H.get
@@ -326,6 +366,9 @@ handleAction = case _ of
 
   RemoveMention path ->
     H.modify_ \s -> s { mentions = Array.filter (\m -> m.path /= path) s.mentions }
+
+  RemoveUrlMention url ->
+    H.modify_ \s -> s { urlMentions = Array.filter (\u -> u.url /= url) s.urlMentions }
 
   ClickSend -> submit
   ClickModel -> H.raise OpenModelSelector
@@ -386,13 +429,14 @@ filterMentions q items =
 submit :: forall m. MonadEffect m => H.HalogenM State Action () Output m Unit
 submit = do
   state <- H.get
-  if (state.text == "" && Array.null state.attachments && Array.null state.mentions) || state.busy then pure unit
+  if (state.text == "" && Array.null state.attachments && Array.null state.mentions && Array.null state.urlMentions) || state.busy then pure unit
   else do
     let trimmed = state.text
     H.modify_ \s -> s
       { text = ""
       , attachments = []
       , mentions = []
+      , urlMentions = []
       , historyIdx = -1
       , history = Array.cons trimmed (Array.take 99 s.history)
       , mentionLoaded = false
@@ -402,7 +446,7 @@ submit = do
       then H.raise (Shell (String.drop 1 trimmed))
       else if isSlash trimmed
         then H.raise (SlashCommand trimmed)
-        else H.raise (Send trimmed state.attachments state.mentions)
+        else H.raise (Send trimmed state.attachments state.mentions state.urlMentions)
 
 isShell :: String -> Boolean
 isShell t = String.take 1 t == "!"

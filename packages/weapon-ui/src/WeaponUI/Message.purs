@@ -12,6 +12,9 @@ import Weapon.Types (Message, Part(..), Role(..))
 import WeaponUI.Part (RenderContext)
 import WeaponUI.Part as Part
 
+hidden :: forall w i. HH.HTML w i
+hidden = HH.span [ HP.class_ (H.ClassName "sr-only") ] []
+
 type PartEntry = { id :: String, part :: Part }
 
 type MessageWithParts =
@@ -43,11 +46,11 @@ renderAssistant ctx cfg msg =
     then [ HH.div [ HP.class_ (H.ClassName "msg-meta") ]
         ([ case msg.info.modelID of
             Just model -> HH.span [ HP.class_ (H.ClassName "msg-model") ] [ HH.text model ]
-            Nothing -> HH.text ""
+            Nothing -> hidden
         , case msg.info.cost of
             Just c | c > 0.0 -> HH.span [ HP.class_ (H.ClassName "msg-cost") ]
               [ HH.text ("$" <> toStringWith (fixed 4) c) ]
-            _ -> HH.text ""
+            _ -> hidden
         ] <> case msg.info.mode of
             Just m -> [ HH.span [ HP.classes [ H.ClassName "mode-badge", H.ClassName (if m == "LOCKED" then "locked" else "armed") ] ]
               [ HH.text m ] ]

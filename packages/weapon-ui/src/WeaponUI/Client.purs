@@ -27,6 +27,9 @@ module WeaponUI.Client
   , getConfig
   , getPaths
   , listFiles
+  , getTodos
+  , getDiffs
+  , getSessionStatuses
   , request
   , ApiError(..)
   , MessageEnvelope
@@ -204,6 +207,17 @@ getPaths cfg = request cfg GET "/path" Nothing
 
 listFiles :: Config -> String -> Aff (Either ApiError Json)
 listFiles cfg filePath = request cfg GET ("/file?path=" <> filePath) Nothing
+
+getTodos :: Config -> SessionId -> Aff (Either ApiError (Array Json))
+getTodos cfg (SessionId sid) =
+  request cfg GET ("/session/" <> sid <> "/todo") Nothing
+
+getDiffs :: Config -> SessionId -> Aff (Either ApiError (Array Json))
+getDiffs cfg (SessionId sid) =
+  request cfg GET ("/session/" <> sid <> "/diff") Nothing
+
+getSessionStatuses :: Config -> Aff (Either ApiError Json)
+getSessionStatuses cfg = request cfg GET "/session/status" Nothing
 
 request
   :: forall a

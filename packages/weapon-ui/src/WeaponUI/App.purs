@@ -22,7 +22,8 @@ import Type.Proxy (Proxy(..))
 import Data.String as Data.String
 import Data.Int (fromString) as Int
 import Effect (Effect) as Effect
-import Weapon.Types (Event(..), Message, MessageId, Part(..), PermissionRequest, Question, Session, SessionId(..), Todo, TokenUsage, decodeMessage, textPrompt)
+import Data.Argonaut.Decode.Decoders (decodeString) as ArgDec
+import Weapon.Types (Event(..), FileDiff, Message, MessageId, Part(..), PermissionRequest, Question, Session, SessionId(..), Todo, TokenUsage, decodeFileDiff, decodeMessage, decodeTodo, textPrompt)
 import WeaponUI.Client (Config)
 import Weapon.WebSocket as WS
 import Web.Event.EventTarget as ET
@@ -62,15 +63,6 @@ type MessageWithParts =
   }
 
 data ConnectionStatus = Disconnected | Connecting | Connected
-
-type FileDiff =
-  { file :: String
-  , before :: String
-  , after :: String
-  , additions :: Int
-  , deletions :: Int
-  , status :: String
-  }
 
 type State =
   { config :: Config
@@ -468,6 +460,22 @@ handleAction = case _ of
         { cssVar: "--right-panel-width", direction: "right", min: 200, max: 500
         , onEnd: \v -> Storage.set "rightPanelWidth" v
         }
+    statusResult <- liftAff $ Client.getSessionStatuses fresh.config
+    case statusResult of
+      Left _ -> pure unit
+      Right json -> case toObject json of
+        Nothing -> pure unit
+        Just obj -> do
+          let entries = Array.mapMaybe (\(Tuple k v) ->
+                case toObject v of
+                  Just so -> case Object.lookup "type" so of
+                    Just t -> case ArgDec.decodeString t of
+                      Right status -> Just (Tuple (SessionId k) status)
+                      Left _ -> Nothing
+                    Nothing -> Nothing
+                  Nothing -> Nothing
+                ) (Object.toUnfoldable obj)
+          H.modify_ \s -> s { sessionStatus = Array.foldl (\acc (Tuple k v) -> Map.insert k v acc) s.sessionStatus entries }
     liftEffect Splash.dismiss
 
   HandleEvent evt -> case evt of
@@ -673,16 +681,19 @@ handleAction = case _ of
     Sidebar.OpenSettings -> H.modify_ _ { settingsOpen = true }
 
   HandlePrompt output -> case output of
-    Prompt.Send text _ mentions -> do
+    Prompt.Send text _ mentions urlMentions -> do
       state <- H.get
       case state.active of
         Nothing -> pure unit
         Just sid -> do
           let fileParts = map (\m -> encodeJson { type: "file", path: m.path }) mentions
-              textWithMentions = if Array.null mentions then text
-                else text <> "\n\n[Referenced files: " <> Data.String.joinWith ", " (map (\m -> "@" <> m.path) mentions) <> "]"
+              urlParts = map (\u -> encodeJson { type: "url", url: u.url }) urlMentions
+              textWithMentions = if Array.null mentions && Array.null urlMentions then text
+                else text <> "\n\n" <>
+                  (if Array.null mentions then "" else "[Referenced files: " <> Data.String.joinWith ", " (map (\m -> "@" <> m.path) mentions) <> "]") <>
+                  (if Array.null urlMentions then "" else (if Array.null mentions then "" else "\n") <> "[Referenced URLs: " <> Data.String.joinWith ", " (map (\u -> u.url) urlMentions) <> "]")
           void $ liftAff $ Client.sendPromptFull state.config sid
-            { parts: [ encodeJson { type: "text", text: textWithMentions } ] <> fileParts
+            { parts: [ encodeJson { type: "text", text: textWithMentions } ] <> fileParts <> urlParts
             , model: state.selectedModel
             , agent: Just state.selectedAgent
             }
@@ -825,11 +836,48 @@ handleAction = case _ of
         let decoded = Array.mapMaybe decodeEnvelope raw
         let indexed = Map.fromFoldable $ map (\m -> Tuple m.info.id m) decoded
         let newIndex = Array.foldl (\acc m -> indexMessage m.info.id m.info.sessionID acc) state.sessionIndex decoded
-        H.modify_ \s -> s { messages = Map.union indexed s.messages, sessionIndex = newIndex }
+        let totalCost = Array.foldl (\acc m -> acc + fromMaybe 0.0 m.info.cost) 0.0 decoded
+        let reversed = Array.reverse decoded
+        let lastTokens = Array.findMap (\m -> m.info.tokens) reversed
+        let lastMode = Array.findMap (\m -> m.info.mode) reversed
+        H.modify_ \s -> s
+          { messages = Map.union indexed s.messages
+          , sessionIndex = newIndex
+          , cost = totalCost
+          , turnCost = 0.0
+          , tokens = case lastTokens of
+              Just t -> Just t
+              Nothing -> s.tokens
+          , mode = fromMaybe s.mode lastMode
+          }
         refreshActiveMessages
         liftEffect $ for_ decoded \msg ->
           for_ msg.parts \entry ->
             streamPartToDOM entry.id entry.part
+    loadTodos sid
+    loadDiffs sid
+
+  loadTodos sid = do
+    state <- H.get
+    result <- liftAff $ Client.getTodos state.config sid
+    case result of
+      Left _ -> pure unit
+      Right raw ->
+        let todos = Array.mapMaybe (\j -> case decodeTodo j of
+              Right t -> Just t
+              Left _ -> Nothing) raw
+        in H.modify_ \s -> s { todos = Map.insert sid todos s.todos }
+
+  loadDiffs sid = do
+    state <- H.get
+    result <- liftAff $ Client.getDiffs state.config sid
+    case result of
+      Left _ -> pure unit
+      Right raw ->
+        let diffs = Array.mapMaybe (\j -> case decodeFileDiff j of
+              Right d -> Just d
+              Left _ -> Nothing) raw
+        in H.modify_ \s -> s { diffs = Map.insert sid diffs s.diffs }
   
 
 decodeEnvelope :: Client.MessageEnvelope -> Maybe MessageWithParts
@@ -862,6 +910,27 @@ upsertPartById pid part parts =
 streamPartToDOM :: String -> Part -> Effect.Effect Unit
 streamPartToDOM partId = case _ of
   TextPart r -> Markdown.updateStreamElement partId r.text
+  ToolPart r -> do
+    let get key = case toObject r.input of
+          Nothing -> ""
+          Just obj -> case Object.lookup key obj of
+            Just v -> case ArgDec.decodeString v of
+              Right s -> s
+              Left _ -> ""
+            Nothing -> ""
+    case r.tool of
+      "read" -> Markdown.updateToolStreamElement r.id "path" (get "filePath")
+      "edit" -> Markdown.updateToolStreamElement r.id "path" (get "filePath")
+      "multiedit" -> Markdown.updateToolStreamElement r.id "path" (get "filePath")
+      "write" -> Markdown.updateToolStreamElement r.id "path" (get "filePath")
+      "bash" -> do
+        let cmd = get "command"
+            desc = get "description"
+        Markdown.updateToolStreamElement r.id "cmd" (if desc /= "" && desc /= cmd then desc else cmd)
+      "grep" -> Markdown.updateToolStreamElement r.id "pattern" ("\"" <> get "pattern" <> "\"")
+      "find" -> Markdown.updateToolStreamElement r.id "pattern" ("\"" <> get "pattern" <> "\"")
+      "codesearch" -> Markdown.updateToolStreamElement r.id "pattern" ("\"" <> get "pattern" <> "\"")
+      _ -> pure unit
   _ -> pure unit
 
 parseServerUrl :: String -> { baseUrl :: String, port :: Int }
